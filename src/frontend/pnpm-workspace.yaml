@@ -6,3 +6,4 @@ overrides:
   undici: 7.30.1
   source-map-js: 1.2.2
   'cross-spawn@>=7.0.0 <7.1.1': 7.1.2
+  'parse5@>=7.0.0 <8.1.1': 8.1.1
