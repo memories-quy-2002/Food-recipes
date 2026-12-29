@@ -1,6 +1,74 @@
 import { PlanningRepository } from './planning.repository';
 
 describe('PlanningRepository recommendation removal writes', () => {
+  it('checks a personal plan recipe against publication or requesting-user ownership', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([{ recipe_id: 15 }]) };
+    const repository = new PlanningRepository(prisma as never);
+
+    await expect(repository.canPlanPersonalRecipe(7, 15)).resolves.toBe(true);
+
+    const query = prisma.$queryRaw.mock.calls[0][0].strings.join(' ');
+    expect(query).toMatch(/status = 'published' OR user_id =/);
+  });
+
+  it('checks a household plan recipe for publication', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    const repository = new PlanningRepository(prisma as never);
+
+    await expect(repository.canPlanHouseholdRecipe(15)).resolves.toBe(false);
+
+    const query = prisma.$queryRaw.mock.calls[0][0].strings.join(' ');
+    expect(query).toMatch(/status = 'published'/);
+  });
+
+  it('filters personal plan inserts to published recipes or the owner’s private recipes', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    const repository = new PlanningRepository(prisma as never);
+
+    await expect(repository.addPlanItem(7, 4, 15, '2026-08-02', 'dinner', 2)).resolves.toBeNull();
+
+    const query = prisma.$queryRaw.mock.calls[0][0].strings.join(' ');
+    expect(query).toMatch(/r\.status = 'published' OR r\.user_id =/);
+    expect(query).toMatch(/p\.user_id =/);
+  });
+
+  it('filters household plan inserts to published recipes', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    const repository = new PlanningRepository(prisma as never);
+
+    await expect(repository.addPlanItemForHousehold(22, 4, 15, '2026-08-02', 'dinner', 2)).resolves.toBeNull();
+
+    const query = prisma.$queryRaw.mock.calls[0][0].strings.join(' ');
+    expect(query).toMatch(/p\.household_id =/);
+    expect(query).toMatch(/r\.status = 'published'/);
+  });
+
+  it('rechecks personal recipe visibility atomically when replacing a plan item recipe', async () => {
+    const prisma = {
+      $queryRaw: jest.fn().mockResolvedValueOnce([{ item_id: 9, recipe_id: 15, source_type: 'recipe', planned_date: '2026-08-02', slot: 'dinner', servings: 2 }]),
+      $executeRaw: jest.fn().mockResolvedValue(0),
+    };
+    const repository = new PlanningRepository(prisma as never);
+
+    await expect(repository.updatePlanItem(7, 4, 9, 16)).resolves.toBeNull();
+
+    const query = prisma.$executeRaw.mock.calls[0][0].strings.join(' ');
+    expect(query).toMatch(/r\.status = 'published' OR r\.user_id =/);
+  });
+
+  it('rechecks household recipe visibility atomically when replacing a plan item recipe', async () => {
+    const prisma = {
+      $queryRaw: jest.fn().mockResolvedValueOnce([{ item_id: 9, recipe_id: 15, source_type: 'recipe', planned_date: '2026-08-02', slot: 'dinner', servings: 2 }]),
+      $executeRaw: jest.fn().mockResolvedValue(0),
+    };
+    const repository = new PlanningRepository(prisma as never);
+
+    await expect(repository.updatePlanItemForHousehold(22, 4, 9, 16)).resolves.toBeNull();
+
+    const query = prisma.$executeRaw.mock.calls[0][0].strings.join(' ');
+    expect(query).toMatch(/r\.status = 'published'/);
+  });
+
   it('reads a newly reserved personal leftover through the transaction client', async () => {
     const tx = { $queryRaw: jest.fn().mockResolvedValueOnce([{ plan_id: 4 }]).mockResolvedValueOnce([{ item_id: 19 }]).mockResolvedValueOnce([{ item_id: 19, plan_id: 4, recipe_id: 15, recipe_name: 'Soup', source_type: 'leftover', leftover_batch_id: 8, planned_date: '2026-08-31', slot: 'dinner', servings: 2, cooking_status: 'planned', created_at: new Date() }]), $executeRaw: jest.fn() };
     const prisma = { $transaction: jest.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)), $queryRaw: jest.fn() };

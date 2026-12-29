@@ -79,7 +79,7 @@ export class PlanningService {
   async addPlanItem(userId: number, planId: number, dto: AddMealPlanItemDto) {
     const plan = await this.requirePlan(userId, planId);
     this.validateDateInRange(dto.date, plan.start_date, plan.end_date);
-    if (!(await this.repository.recipeExists(dto.recipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
+    if (!(await this.repository.canPlanPersonalRecipe(userId, dto.recipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
     const item = await this.repository.addPlanItem(userId, planId, dto.recipeId, dto.date, dto.slot, dto.servings);
     if (!item) throw this.planNotFound();
     return { item };
@@ -96,7 +96,7 @@ export class PlanningService {
   async updatePlanItem(userId: number, planId: number, itemId: number, dto: UpdateMealPlanItemDto) {
     const plan = await this.requirePlan(userId, planId);
     if (dto.date) this.validateDateInRange(dto.date, plan.start_date, plan.end_date);
-    if (dto.recipeId && !(await this.repository.recipeExists(dto.recipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
+    if (dto.recipeId !== undefined && !(await this.repository.canPlanPersonalRecipe(userId, dto.recipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
     const item = await this.repository.updatePlanItem(userId, planId, itemId, dto.recipeId, dto.date, dto.slot, dto.servings);
     if (!item) throw new NotFoundException({ code: 'MEAL_PLAN_ITEM_NOT_FOUND', message: 'Meal plan item not found' });
     return { item };
@@ -111,7 +111,7 @@ export class PlanningService {
   async addPlanItemForHousehold(householdId: number, planId: number, dto: AddMealPlanItemDto) {
     const plan = await this.requireHouseholdPlan(householdId, planId);
     this.validateDateInRange(dto.date, plan.start_date, plan.end_date);
-    if (!(await this.repository.recipeExists(dto.recipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
+    if (!(await this.repository.canPlanHouseholdRecipe(dto.recipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
     const item = await this.repository.addPlanItemForHousehold(householdId, planId, dto.recipeId, dto.date, dto.slot, dto.servings);
     if (!item) throw this.planNotFound();
     return { item };
@@ -128,7 +128,7 @@ export class PlanningService {
   async updatePlanItemForHousehold(householdId: number, planId: number, itemId: number, dto: UpdateMealPlanItemDto) {
     const plan = await this.requireHouseholdPlan(householdId, planId);
     if (dto.date) this.validateDateInRange(dto.date, plan.start_date, plan.end_date);
-    if (dto.recipeId && !(await this.repository.recipeExists(dto.recipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
+    if (dto.recipeId !== undefined && !(await this.repository.canPlanHouseholdRecipe(dto.recipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
     const item = await this.repository.updatePlanItemForHousehold(householdId, planId, itemId, dto.recipeId, dto.date, dto.slot, dto.servings);
     if (!item) throw new NotFoundException({ code: 'MEAL_PLAN_ITEM_NOT_FOUND', message: 'Meal plan item not found' });
     return { item };
