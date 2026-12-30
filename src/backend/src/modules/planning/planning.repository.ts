@@ -50,6 +50,8 @@ export interface PlanningRepositoryPort {
   listPlanItems(userId: number, planId: number): Promise<MealPlanItemRecord[]>;
   findPlanItem(userId: number, planId: number, itemId: number): Promise<MealPlanItemRecord | null>;
   recipeExists(recipeId: number): Promise<boolean>;
+  canPlanPersonalRecipe(userId: number, recipeId: number): Promise<boolean>;
+  canPlanHouseholdRecipe(recipeId: number): Promise<boolean>;
   addPlanItem(userId: number, planId: number, recipeId: number, date: string, slot: MealPlanSlot, servings: number): Promise<MealPlanItemRecord | null>;
   updatePlanItem(userId: number, planId: number, itemId: number, recipeId?: number, date?: string, slot?: MealPlanSlot, servings?: number): Promise<MealPlanItemRecord | null>;
   deletePlanItem(userId: number, planId: number, itemId: number): Promise<boolean>;
@@ -227,12 +229,28 @@ export class PlanningRepository implements PlanningRepositoryPort {
     return rows.length > 0;
   }
 
+  async canPlanPersonalRecipe(userId: number, recipeId: number): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<{ recipe_id: number }[]>(Prisma.sql`
+      SELECT recipe_id FROM recipes
+      WHERE recipe_id = ${recipeId} AND (status = 'published' OR user_id = ${userId})
+    `);
+    return rows.length > 0;
+  }
+
+  async canPlanHouseholdRecipe(recipeId: number): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<{ recipe_id: number }[]>(Prisma.sql`
+      SELECT recipe_id FROM recipes WHERE recipe_id = ${recipeId} AND status = 'published'
+    `);
+    return rows.length > 0;
+  }
+
   async addPlanItem(userId: number, planId: number, recipeId: number, date: string, slot: MealPlanSlot, servings: number): Promise<MealPlanItemRecord | null> {
     const rows = await this.prisma.$queryRaw<{ item_id: number }[]>(Prisma.sql`
       INSERT INTO meal_plan_items (plan_id, recipe_id, planned_date, slot, servings)
       SELECT p.plan_id, r.recipe_id, ${date}::date, ${slot}, ${servings}
       FROM meal_plans p CROSS JOIN recipes r
       WHERE p.plan_id = ${planId} AND p.user_id = ${userId} AND r.recipe_id = ${recipeId}
+        AND (r.status = 'published' OR r.user_id = ${userId})
       RETURNING item_id
     `);
     return rows[0] ? this.findPlanItem(userId, planId, rows[0].item_id) : null;
@@ -246,11 +264,19 @@ export class PlanningRepository implements PlanningRepositoryPort {
     const nextDate = date ?? this.dateText(item.planned_date);
     const nextSlot = slot ?? item.slot;
     const nextServings = servings ?? item.servings;
-    if (!(await this.recipeExists(nextRecipeId))) return null;
-    await this.prisma.$executeRaw(Prisma.sql`
+    const recipeVisibility = recipeId === undefined
+      ? Prisma.sql`TRUE`
+      : Prisma.sql`EXISTS (
+          SELECT 1 FROM recipes r
+          WHERE r.recipe_id = ${nextRecipeId} AND (r.status = 'published' OR r.user_id = ${userId})
+        )`;
+    const updated = await this.prisma.$executeRaw(Prisma.sql`
       UPDATE meal_plan_items SET recipe_id = ${nextRecipeId}, planned_date = ${nextDate}::date, slot = ${nextSlot}, servings = ${nextServings}
-      WHERE item_id = ${itemId} AND plan_id = ${planId}
+      FROM meal_plans p
+      WHERE meal_plan_items.item_id = ${itemId} AND meal_plan_items.plan_id = ${planId}
+        AND p.plan_id = meal_plan_items.plan_id AND p.user_id = ${userId} AND ${recipeVisibility}
     `);
+    if (!updated) return null;
     return this.findPlanItem(userId, planId, itemId);
   }
 
@@ -324,6 +350,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
       SELECT p.plan_id, r.recipe_id, ${date}::date, ${slot}, ${servings}
       FROM meal_plans p CROSS JOIN recipes r
       WHERE p.plan_id = ${planId} AND p.household_id = ${householdId} AND r.recipe_id = ${recipeId}
+        AND r.status = 'published'
       RETURNING item_id
     `);
     return rows[0] ? this.findPlanItemForHousehold(householdId, planId, rows[0].item_id) : null;
@@ -365,12 +392,19 @@ export class PlanningRepository implements PlanningRepositoryPort {
     const nextDate = date ?? this.dateText(item.planned_date);
     const nextSlot = slot ?? item.slot;
     const nextServings = servings ?? item.servings;
-    if (!(await this.recipeExists(nextRecipeId))) return null;
-    await this.prisma.$executeRaw(Prisma.sql`
+    const recipeVisibility = recipeId === undefined
+      ? Prisma.sql`TRUE`
+      : Prisma.sql`EXISTS (
+          SELECT 1 FROM recipes r
+          WHERE r.recipe_id = ${nextRecipeId} AND r.status = 'published'
+        )`;
+    const updated = await this.prisma.$executeRaw(Prisma.sql`
       UPDATE meal_plan_items SET recipe_id = ${nextRecipeId}, planned_date = ${nextDate}::date, slot = ${nextSlot}, servings = ${nextServings}
       FROM meal_plans p
       WHERE meal_plan_items.item_id = ${itemId} AND meal_plan_items.plan_id = ${planId} AND p.plan_id = meal_plan_items.plan_id AND p.household_id = ${householdId}
+        AND ${recipeVisibility}
     `);
+    if (!updated) return null;
     return this.findPlanItemForHousehold(householdId, planId, itemId);
   }
 

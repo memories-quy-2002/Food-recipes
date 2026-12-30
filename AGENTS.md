@@ -29,7 +29,7 @@ corepack pnpm@11.18.0 test:e2e
 corepack pnpm@11.18.0 prisma:validate
 ```
 
-Use Docker Compose from `src/backend` when a local PostgreSQL instance is needed. Never commit `.env` files, credentials, tokens, or production URLs.
+Use Docker Compose from `src/backend` when a local PostgreSQL instance is needed only after the user explicitly approves starting Docker. Never commit `.env` files, credentials, tokens, or production URLs.
 
 ## Coding and Architecture Conventions
 
@@ -44,3 +44,9 @@ Test observable behavior and business rules. Add focused unit/component tests fo
 ## Commits and Pull Requests
 
 Use Conventional Commits with a narrow scope, for example `feat(planning): add weekly planner` or `fix(recipe): preserve filter URL`. Keep commits small and unrelated changes separate. Pull requests should explain the behavior change, list verification commands, note migrations or configuration changes, and include before/after screenshots for UI work.
+
+## Luna Lean Engineering Preset
+
+- Use GPT-6-Luna Medium as the sole lead. Delegate only when a clearly independent task benefits from it; use GPT-6-Luna Low for reading and GPT-6-Luna Medium for code, tests, queries, and UI. Escalate to High only for a complex unresolved defect. Do not use other model families, fast models, persistent agents, nested agents, or long review loops.
+- Never open or use Docker, containers, Compose, browsers, Chromium, Playwright, or browser automation without the user's explicit approval in the current chat. Continue independent static and unit-test work while waiting.
+- Start with a narrow risk audit, reuse existing evidence and CI, and make one focused change. Do not change production data, deployment, secrets, billing, or global settings. Do not merge or deploy. Report only verified test results and name any remaining verification limits.

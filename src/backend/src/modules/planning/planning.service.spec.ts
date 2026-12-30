@@ -17,6 +17,8 @@ describe('PlanningService', () => {
     listPlanItems: jest.fn(),
     findPlanItem: jest.fn(),
     recipeExists: jest.fn(),
+    canPlanPersonalRecipe: jest.fn(),
+    canPlanHouseholdRecipe: jest.fn(),
     addPlanItem: jest.fn(),
     updatePlanItem: jest.fn(),
     deletePlanItem: jest.fn(),
@@ -83,6 +85,62 @@ describe('PlanningService', () => {
 
     await expect(service.addPlanItem(7, 4, { recipeId: 15, date: '2026-08-08', slot: 'dinner', servings: 2 })).rejects.toBeInstanceOf(BadRequestException);
     expect(repository.addPlanItem).not.toHaveBeenCalled();
+  });
+
+  it('allows an owner to add their private recipe to a personal plan', async () => {
+    repository.findPlan.mockResolvedValue({ plan_id: 4, name: 'Week', start_date: '2026-08-01', end_date: '2026-08-07', created_at: new Date(), updated_at: new Date() });
+    repository.canPlanPersonalRecipe.mockResolvedValue(true);
+    repository.addPlanItem.mockResolvedValue({ item_id: 9, plan_id: 4, recipe_id: 15, recipe_name: 'Private soup', source_type: 'recipe', leftover_batch_id: null, planned_date: '2026-08-02', slot: 'dinner', servings: 2, cooking_status: 'planned', created_at: new Date() });
+    const service = new PlanningService(repository);
+
+    await expect(service.addPlanItem(7, 4, { recipeId: 15, date: '2026-08-02', slot: 'dinner', servings: 2 })).resolves.toMatchObject({ item: { recipe_id: 15 } });
+    expect(repository.canPlanPersonalRecipe).toHaveBeenCalledWith(7, 15);
+  });
+
+  it('rejects a private recipe owned by another user from a personal plan', async () => {
+    repository.findPlan.mockResolvedValue({ plan_id: 4, name: 'Week', start_date: '2026-08-01', end_date: '2026-08-07', created_at: new Date(), updated_at: new Date() });
+    repository.canPlanPersonalRecipe.mockResolvedValue(false);
+    const service = new PlanningService(repository);
+
+    await expect(service.addPlanItem(7, 4, { recipeId: 15, date: '2026-08-02', slot: 'dinner', servings: 2 })).rejects.toMatchObject({ response: { code: 'RECIPE_NOT_FOUND' } });
+    expect(repository.addPlanItem).not.toHaveBeenCalled();
+  });
+
+  it('rejects replacing a personal plan item with another user’s private recipe', async () => {
+    repository.findPlan.mockResolvedValue({ plan_id: 4, name: 'Week', start_date: '2026-08-01', end_date: '2026-08-07', created_at: new Date(), updated_at: new Date() });
+    repository.canPlanPersonalRecipe.mockResolvedValue(false);
+    const service = new PlanningService(repository);
+
+    await expect(service.updatePlanItem(7, 4, 9, { recipeId: 15 })).rejects.toMatchObject({ response: { code: 'RECIPE_NOT_FOUND' } });
+    expect(repository.updatePlanItem).not.toHaveBeenCalled();
+  });
+
+  it('allows a published recipe in a household plan', async () => {
+    repository.findPlanForHousehold.mockResolvedValue({ plan_id: 4, household_id: 22, name: 'Week', start_date: '2026-08-01', end_date: '2026-08-07', created_at: new Date(), updated_at: new Date() });
+    repository.canPlanHouseholdRecipe.mockResolvedValue(true);
+    repository.addPlanItemForHousehold.mockResolvedValue({ item_id: 9, plan_id: 4, recipe_id: 15, recipe_name: 'Public soup', source_type: 'recipe', leftover_batch_id: null, planned_date: '2026-08-02', slot: 'dinner', servings: 2, cooking_status: 'planned', created_at: new Date() });
+    const service = new PlanningService(repository);
+
+    await expect(service.addPlanItemForHousehold(22, 4, { recipeId: 15, date: '2026-08-02', slot: 'dinner', servings: 2 })).resolves.toMatchObject({ item: { recipe_id: 15 } });
+    expect(repository.canPlanHouseholdRecipe).toHaveBeenCalledWith(15);
+  });
+
+  it('rejects private recipes from household plans', async () => {
+    repository.findPlanForHousehold.mockResolvedValue({ plan_id: 4, household_id: 22, name: 'Week', start_date: '2026-08-01', end_date: '2026-08-07', created_at: new Date(), updated_at: new Date() });
+    repository.canPlanHouseholdRecipe.mockResolvedValue(false);
+    const service = new PlanningService(repository);
+
+    await expect(service.addPlanItemForHousehold(22, 4, { recipeId: 15, date: '2026-08-02', slot: 'dinner', servings: 2 })).rejects.toMatchObject({ response: { code: 'RECIPE_NOT_FOUND' } });
+    expect(repository.addPlanItemForHousehold).not.toHaveBeenCalled();
+  });
+
+  it('rejects replacing a household plan item with a private recipe', async () => {
+    repository.findPlanForHousehold.mockResolvedValue({ plan_id: 4, household_id: 22, name: 'Week', start_date: '2026-08-01', end_date: '2026-08-07', created_at: new Date(), updated_at: new Date() });
+    repository.canPlanHouseholdRecipe.mockResolvedValue(false);
+    const service = new PlanningService(repository);
+
+    await expect(service.updatePlanItemForHousehold(22, 4, 9, { recipeId: 15 })).rejects.toMatchObject({ response: { code: 'RECIPE_NOT_FOUND' } });
+    expect(repository.updatePlanItemForHousehold).not.toHaveBeenCalled();
   });
 
   it('copies each recipe ingredient as a separate shopping item', async () => {
