@@ -33,4 +33,16 @@ describe('LeftoversService', () => {
     repository.findCompletedHistory.mockResolvedValue({ history_id: 4, user_id: 8, recipe_id: 15, recipe_name: 'Soup', servings: 2, completed_at: new Date('2026-08-30T10:00:00Z'), recipe_status: 'published', recipe_user_id: 99 });
     await expect(new LeftoversService(repository).create(7, { cookingHistoryId: 4, servings: 1, expiresAt: '2026-09-02T10:00:00Z' })).rejects.toBeInstanceOf(ForbiddenException);
   });
+  it('rejects sharing leftovers from a personal draft with a household', async () => {
+    repository.findCompletedHistory.mockResolvedValue({
+      history_id: 4, user_id: 7, recipe_id: 15, recipe_name: 'Soup', servings: 4,
+      completed_at: new Date('2026-08-30T10:00:00Z'), recipe_status: 'draft', recipe_user_id: 7,
+    });
+
+    await expect(new LeftoversService(repository).create(7, {
+      cookingHistoryId: 4, servings: 2, expiresAt: '2026-09-02T10:00:00Z',
+    }, 25)).rejects.toMatchObject({ response: { code: 'LEFTOVER_RECIPE_ACCESS_DENIED' } });
+    expect(repository.findByHistory).not.toHaveBeenCalled();
+  });
+
 });

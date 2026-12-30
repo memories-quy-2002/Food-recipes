@@ -38,9 +38,11 @@ type PreviewStoreEntry = {
   userId: number;
   preview: Omit<MealPlanPreview, 'previewToken'>;
   expiresAt: number;
+  confirmation?: Promise<GeneratedMealPlanResponse>;
+  planId?: number;
 };
 
-type MealPlanPersistencePort = Pick<PlanningRepositoryPort, 'createPlan' | 'addPlanItem'>;
+type MealPlanPersistencePort = Pick<PlanningRepositoryPort, 'createGeneratedPlan' | 'findPlan' | 'listPlanItems'>;
 
 const PREVIEW_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_SERVINGS = 2;
@@ -134,6 +136,25 @@ export class MealPlanGeneratorService {
     const stored = this.previews.get(dto.previewToken);
     if (!stored || stored.userId !== userId) throw this.previewInvalid();
 
+    if (stored.planId !== undefined) {
+      const plan = await this.planningRepository.findPlan(userId, stored.planId);
+      if (!plan) throw this.previewInvalid();
+      const items = await this.planningRepository.listPlanItems(userId, plan.plan_id);
+      return { plan, items };
+    }
+
+    if (!stored.confirmation) {
+      stored.confirmation = this.confirmPreview(userId, stored, dto.name).then((result) => {
+        stored.planId = result.plan.plan_id;
+        return result;
+      }).finally(() => {
+        stored.confirmation = undefined;
+      });
+    }
+    return stored.confirmation;
+  }
+
+  private async confirmPreview(userId: number, stored: PreviewStoreEntry, name?: string): Promise<GeneratedMealPlanResponse> {
     const [context, candidates] = await Promise.all([
       this.contextService.build(userId),
       this.candidatesRepository.listPublished(),
@@ -146,27 +167,13 @@ export class MealPlanGeneratorService {
       }
     }
 
-    const plan = await this.planningRepository.createPlan(
+    return this.planningRepository.createGeneratedPlan(
       userId,
-      (dto.name?.trim() || stored.preview.name),
+      name?.trim() || stored.preview.name,
       stored.preview.from,
       stored.preview.to,
+      stored.preview.items.map(({ recipeId, date, slot, servings }) => ({ recipeId, date, slot, servings })),
     );
-    const items: MealPlanItemRecord[] = [];
-    for (const item of stored.preview.items) {
-      const persisted = await this.planningRepository.addPlanItem(
-        userId,
-        plan.plan_id,
-        item.recipeId,
-        item.date,
-        item.slot,
-        item.servings,
-      );
-      if (!persisted) throw this.impossible();
-      items.push(persisted);
-    }
-    this.previews.delete(dto.previewToken);
-    return { plan, items };
   }
 
   private requestedSlots(dto: GenerateMealPlanDto): MealPlanSlotRequestDto[] {

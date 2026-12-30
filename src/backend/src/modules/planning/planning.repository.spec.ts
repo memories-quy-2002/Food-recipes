@@ -213,3 +213,50 @@ describe('PlanningRepository shopping-list duplicate prevention', () => {
     expect(prisma.$queryRaw.mock.calls.map(([query]) => query.strings.join(' ')).join(' ')).not.toMatch(/INSERT INTO shopping_list_items/);
   });
 });
+
+describe('PlanningRepository recipe visibility across kitchen reads', () => {
+  it('keeps personal plan reads scoped to published or personally owned recipes', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    const repository = new PlanningRepository(prisma as never);
+
+    await repository.listPlanItems(7, 4);
+
+    expect(prisma.$queryRaw.mock.calls[0][0].sql).toMatch(/r\.status = 'published' OR r\.user_id =/);
+  });
+
+  it('limits household plan reads to recipes that are still published', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    const repository = new PlanningRepository(prisma as never);
+
+    await repository.listPlanItemsForHousehold(22, 4);
+
+    expect(prisma.$queryRaw.mock.calls[0][0].sql).toMatch(/r\.status = 'published'/);
+  });
+
+  it('allows pantry preparation for published or personally owned recipes', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    const repository = new PlanningRepository(prisma as never);
+
+    await repository.prepareRecipeIngredients(7, 15);
+
+    expect(prisma.$queryRaw.mock.calls[0][0].sql).toMatch(/status = 'published' OR (?:r\.)?user_id =/);
+  });
+
+  it('limits household recipe imports to published source recipes', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    const repository = new PlanningRepository(prisma as never);
+
+    await expect(repository.recipeIngredients(15)).resolves.toBeNull();
+    expect(prisma.$queryRaw.mock.calls[0][0].sql).toMatch(/status = 'published'/);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps sourced household shopping rows scoped to still-published recipes', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    const repository = new PlanningRepository(prisma as never);
+
+    await repository.listShoppingItemsForHousehold(22);
+
+    expect(prisma.$queryRaw.mock.calls[0][0].sql).toMatch(/source_recipe_id IS NULL OR r\.status = 'published'/);
+  });
+});

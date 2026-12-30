@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
+import { recipeVisibility } from '../recipes/recipe-visibility.sql';
 import { convertQuantity, normalizeIngredientName, normalizePantryUnit, parseShoppingListQuantity, type PantryUnit } from './pantry-inventory';
 
 export type PantryItemRecord = {
@@ -147,6 +148,7 @@ export class PantryRepository implements PantryRepositoryPort {
       Prisma.sql`user_id = ${userId}`,
       Prisma.sql`user_id, household_id`,
       Prisma.sql`${userId}, NULL`,
+      recipeVisibility(userId),
     );
   }
 
@@ -160,6 +162,7 @@ export class PantryRepository implements PantryRepositoryPort {
       Prisma.sql`household_id = ${householdId}`,
       Prisma.sql`user_id, household_id`,
       Prisma.sql`NULL, ${householdId}`,
+      recipeVisibility(),
     );
   }
 
@@ -168,12 +171,16 @@ export class PantryRepository implements PantryRepositoryPort {
     pantryScope: Prisma.Sql,
     ownerColumns: Prisma.Sql,
     ownerValues: Prisma.Sql,
+    sourceVisibility: Prisma.Sql,
   ): Promise<ShoppingListPantryImportResult> {
     return this.prisma.$transaction(async (tx) => {
       const shoppingItems = await tx.$queryRaw<Array<{ item_id: number; label: string; quantity: string | null }>>(Prisma.sql`
         SELECT item_id, label, quantity
         FROM shopping_list_items
         WHERE ${shoppingScope} AND checked = TRUE
+          AND (source_recipe_id IS NULL OR EXISTS (
+            SELECT 1 FROM recipes r WHERE r.recipe_id = source_recipe_id AND ${sourceVisibility}
+          ))
         ORDER BY created_at ASC, item_id ASC
         FOR UPDATE
       `);

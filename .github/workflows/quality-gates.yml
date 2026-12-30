@@ -77,7 +77,7 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}
-          POSTGRES_DB: food_recipes_ci
+          POSTGRES_DB: food_recipes_ci_test
         ports:
           - 5432:5432
         options: >-
@@ -86,7 +86,8 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgresql://postgres:${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}@localhost:5432/food_recipes_ci
+      DATABASE_URL: postgresql://postgres:${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}@localhost:5432/food_recipes_ci_test
+      FOOD_RECIPES_POSTGRES_TEST_URL: postgresql://postgres:${{ format('ci-{0}-{1}', github.run_id, github.run_attempt) }}@localhost:5432/food_recipes_ci_test
     steps:
       - uses: actions/checkout@v7
 

@@ -222,6 +222,31 @@ suite('PostgreSQL write idempotency', () => {
 		expect(Number(pantry[0].quantity)).toBe(3);
 	});
 
+	it('hides a recipe from another user’s existing plan after publication is revoked', async () => {
+		const fixture = await createFixture(0);
+		const otherUsers = await prisma.$queryRaw<{ user_id: number }[]>(Prisma.sql`
+			INSERT INTO accounts (full_name, password, email, created_on)
+			VALUES ('Other test user', 'not-a-login-password', ${`${testTag}-visibility@example.test`}, CURRENT_TIMESTAMP)
+			RETURNING user_id
+		`);
+		const otherUserId = Number(otherUsers[0].user_id);
+		fixture.otherUserId = otherUserId;
+
+		const plan = await planning.createPlan(otherUserId, `${testTag} visibility plan`, '2026-08-01', '2026-08-07');
+		const item = await planning.addPlanItem(otherUserId, plan.plan_id, fixture.recipeId, '2026-08-02', 'dinner', 1);
+		expect(item).toMatchObject({ recipe_id: fixture.recipeId });
+
+		await prisma.$executeRaw(Prisma.sql`
+			UPDATE recipes SET status = 'draft' WHERE recipe_id = ${fixture.recipeId}
+		`);
+
+		const persistedSlots = await prisma.$queryRaw<Array<{ item_id: number }>>(Prisma.sql`
+			SELECT item_id FROM meal_plan_items WHERE plan_id = ${plan.plan_id} AND recipe_id = ${fixture.recipeId}
+		`);
+		expect(persistedSlots).toHaveLength(1);
+		await expect(planning.listPlanItems(otherUserId, plan.plan_id)).resolves.toHaveLength(0);
+	});
+
 	it('does not allow another user to complete or consume a cooking session', async () => {
 		const fixture = await createFixture(5);
 		const otherUsers = await prisma.$queryRaw<{ user_id: number }[]>(Prisma.sql`
