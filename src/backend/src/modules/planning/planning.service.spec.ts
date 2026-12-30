@@ -17,7 +17,6 @@ describe('PlanningService', () => {
     deletePlanForHousehold: jest.fn(),
     listPlanItems: jest.fn(),
     findPlanItem: jest.fn(),
-    recipeExists: jest.fn(),
     canPlanPersonalRecipe: jest.fn(),
     canPlanHouseholdRecipe: jest.fn(),
     addPlanItem: jest.fn(),

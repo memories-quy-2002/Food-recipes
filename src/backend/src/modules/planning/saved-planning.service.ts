@@ -18,7 +18,7 @@ export interface SavedPlanningRepositoryPort {
   findOwnedPlan(userId: number, planId: number): Promise<SavedPlan | null>;
   createTemplateItems(templateId: number, items: TemplateItem[]): Promise<void>;
   listTemplateItems(templateId: number): Promise<TemplateItem[]>;
-  createPlanItemsFromTemplate(planId: number, items: Array<{ recipe_id: number; date: string; slot: MealPlanSlot; servings: number }>): Promise<number>;
+  createPlanItemsFromTemplate(userId: number, planId: number, items: Array<{ recipe_id: number; date: string; slot: MealPlanSlot; servings: number }>): Promise<number>;
   createRecurringRule(userId: number, dto: CreateRecurringMealRuleDto): Promise<RecurringRule>;
   listRecurringRules(userId: number): Promise<RecurringRule[]>;
   deleteRecurringRule(userId: number, ruleId: number): Promise<boolean>;
@@ -64,8 +64,8 @@ export class SavedPlanningService {
       throw new BadRequestException({ code: 'MEAL_PLAN_DATE_OUT_OF_RANGE', message: 'Applied dates must be inside the target meal plan range' });
     }
     const items = (await this.repository.listTemplateItems(templateId)).filter((item) => item.relative_day < this.daysBetween(dto.from, dto.to) + 1);
-    const applied = await this.repository.createPlanItemsFromTemplate(dto.planId, items.map((item) => ({ recipe_id: item.recipe_id, date: this.addDays(dto.from, item.relative_day), slot: item.slot, servings: item.servings })));
-    return { applied: applied ?? items.length, plan_id: dto.planId, from: dto.from, to: dto.to };
+    const applied = await this.repository.createPlanItemsFromTemplate(userId, dto.planId, items.map((item) => ({ recipe_id: item.recipe_id, date: this.addDays(dto.from, item.relative_day), slot: item.slot, servings: item.servings })));
+    return { applied, plan_id: dto.planId, from: dto.from, to: dto.to };
   }
 
   async createRecurringRule(userId: number, dto: CreateRecurringMealRuleDto) {

@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
+import { recipeVisibility } from '../recipes/recipe-visibility.sql';
 import type { WeeklyShoppingLine } from './weekly-shopping.calculator';
 
 @Injectable()
@@ -11,11 +12,24 @@ export class WeeklyShoppingWriter {
    * Preserve manually entered and checked lines. Lock individual ingredient
    * keys in a deterministic order, and make repeated confirmation idempotent.
    */
-  async addItems(userId: number, householdId: number | undefined, items: readonly WeeklyShoppingLine[]): Promise<number> {
+  async addItems(userId: number, householdId: number | undefined, items: readonly WeeklyShoppingLine[], recipeIds: readonly number[]): Promise<number> {
     const scope = householdId === undefined ? 'personal:' + userId : 'household:' + householdId;
     const sorted = [...items].sort((a, b) =>
       (a.name.trim().toLowerCase() + ':' + a.quantity).localeCompare(b.name.trim().toLowerCase() + ':' + b.quantity));
     return this.prisma.$transaction(async (tx) => {
+      const recipes = await tx.$queryRaw<Array<{ recipe_id: number }>>(Prisma.sql`
+        SELECT r.recipe_id FROM recipes r
+        WHERE r.recipe_id IN (${Prisma.join(recipeIds)})
+          AND ${recipeVisibility(householdId === undefined ? userId : undefined)}
+        ORDER BY r.recipe_id FOR SHARE OF r
+      `);
+      if (recipes.length !== recipeIds.length) {
+        throw new ConflictException({
+          code: 'WEEKLY_SHOPPING_STALE_PREVIEW',
+          message: 'The meal plan, pantry, or shopping list changed. Preview again.',
+        });
+      }
+
       let added = 0;
       for (const item of sorted) {
         const label = item.name.trim();

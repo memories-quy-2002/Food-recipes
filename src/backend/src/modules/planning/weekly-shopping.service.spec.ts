@@ -65,7 +65,7 @@ describe('WeeklyShoppingService', () => {
     const result = await service.confirm(7, { ...selectedWeek, snapshot: preview.snapshot }, 4);
     expect(writer.addItems).toHaveBeenCalledWith(7, 4, [expect.objectContaining({
       name: 'Potato', quantity: '400 g',
-    })]);
+    })], [12]);
     expect(result.addedShoppingItems).toBe(1);
   });
 

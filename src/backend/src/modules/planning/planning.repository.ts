@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
+import { recipeVisibility } from '../recipes/recipe-visibility.sql';
 import { MealPlanSlot } from './dto/add-meal-plan-item.dto';
 import { AddLeftoverMealPlanItemDto } from './dto/add-leftover-meal-plan-item.dto';
 import {
@@ -52,7 +53,6 @@ export interface PlanningRepositoryPort {
   deletePlanForHousehold(householdId: number, planId: number): Promise<boolean>;
   listPlanItems(userId: number, planId: number): Promise<MealPlanItemRecord[]>;
   findPlanItem(userId: number, planId: number, itemId: number): Promise<MealPlanItemRecord | null>;
-  recipeExists(recipeId: number): Promise<boolean>;
   canPlanPersonalRecipe(userId: number, recipeId: number): Promise<boolean>;
   canPlanHouseholdRecipe(recipeId: number): Promise<boolean>;
   addPlanItem(userId: number, planId: number, recipeId: number, date: string, slot: MealPlanSlot, servings: number): Promise<MealPlanItemRecord | null>;
@@ -75,7 +75,7 @@ export interface PlanningRepositoryPort {
   addShoppingItemForHousehold(householdId: number, label: string, quantity: string | null, sourceRecipeId: number | null): Promise<ShoppingListItemRecord>;
   updateShoppingItemForHousehold(householdId: number, itemId: number, label?: string, quantity?: string | null, checked?: boolean): Promise<ShoppingListItemRecord | null>;
   deleteShoppingItemForHousehold(householdId: number, itemId: number): Promise<boolean>;
-  recipeIngredients(recipeId: number): Promise<RecipeIngredientsRecord | null>;
+  recipeIngredients(recipeId: number, userId?: number): Promise<RecipeIngredientsRecord | null>;
   prepareRecipeIngredients(userId: number, recipeId: number, servings?: number, householdId?: number): Promise<PrepareRecipeIngredientsRecord | null>;
   addPreparedRecipeIngredients(userId: number, recipeId: number, servings?: number, householdId?: number): Promise<PrepareRecipeIngredientsRecord | null>;
   clearCompletedShoppingItems(userId: number): Promise<number>;
@@ -218,7 +218,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
              END AS cooking_status,
              i.created_at
       FROM meal_plan_items i JOIN meal_plans p ON p.plan_id = i.plan_id JOIN recipes r ON r.recipe_id = i.recipe_id
-      WHERE p.user_id = ${userId} AND i.plan_id = ${planId}
+      WHERE p.user_id = ${userId} AND i.plan_id = ${planId} AND ${recipeVisibility(userId)}
       ORDER BY i.planned_date ASC, CASE i.slot WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 WHEN 'dinner' THEN 3 ELSE 4 END, i.item_id ASC
     `);
   }
@@ -239,14 +239,9 @@ export class PlanningRepository implements PlanningRepositoryPort {
              END AS cooking_status,
              i.created_at
       FROM meal_plan_items i JOIN meal_plans p ON p.plan_id = i.plan_id JOIN recipes r ON r.recipe_id = i.recipe_id
-      WHERE p.user_id = ${userId} AND i.plan_id = ${planId} AND i.item_id = ${itemId}
+      WHERE p.user_id = ${userId} AND i.plan_id = ${planId} AND i.item_id = ${itemId} AND ${recipeVisibility(userId)}
     `);
     return rows[0] ?? null;
-  }
-
-  async recipeExists(recipeId: number): Promise<boolean> {
-    const rows = await this.prisma.$queryRaw<{ recipe_id: number }[]>(Prisma.sql`SELECT recipe_id FROM recipes WHERE recipe_id = ${recipeId}`);
-    return rows.length > 0;
   }
 
   async canPlanPersonalRecipe(userId: number, recipeId: number): Promise<boolean> {
@@ -288,17 +283,14 @@ export class PlanningRepository implements PlanningRepositoryPort {
     const nextDate = date ?? this.dateText(item.planned_date);
     const nextSlot = slot ?? item.slot;
     const nextServings = servings ?? item.servings;
-    const recipeVisibility = recipeId === undefined
-      ? Prisma.sql`TRUE`
-      : Prisma.sql`EXISTS (
-          SELECT 1 FROM recipes r
-          WHERE r.recipe_id = ${nextRecipeId} AND (r.status = 'published' OR r.user_id = ${userId})
-        )`;
+    const visibleRecipe = Prisma.sql`EXISTS (
+      SELECT 1 FROM recipes r WHERE r.recipe_id = ${nextRecipeId} AND ${recipeVisibility(userId)}
+    )`;
     const updated = await this.prisma.$executeRaw(Prisma.sql`
       UPDATE meal_plan_items SET recipe_id = ${nextRecipeId}, planned_date = ${nextDate}::date, slot = ${nextSlot}, servings = ${nextServings}
       FROM meal_plans p
       WHERE meal_plan_items.item_id = ${itemId} AND meal_plan_items.plan_id = ${planId}
-        AND p.plan_id = meal_plan_items.plan_id AND p.user_id = ${userId} AND ${recipeVisibility}
+        AND p.plan_id = meal_plan_items.plan_id AND p.user_id = ${userId} AND ${visibleRecipe}
     `);
     if (!updated) return null;
     return this.findPlanItem(userId, planId, itemId);
@@ -348,7 +340,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
              END AS cooking_status,
              i.created_at
       FROM meal_plan_items i JOIN meal_plans p ON p.plan_id = i.plan_id JOIN recipes r ON r.recipe_id = i.recipe_id
-      WHERE p.household_id = ${householdId} AND i.plan_id = ${planId}
+      WHERE p.household_id = ${householdId} AND i.plan_id = ${planId} AND ${recipeVisibility()}
       ORDER BY i.planned_date ASC, CASE i.slot WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 WHEN 'dinner' THEN 3 ELSE 4 END, i.item_id ASC
     `);
   }
@@ -363,7 +355,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
              END AS cooking_status,
              i.created_at
       FROM meal_plan_items i JOIN meal_plans p ON p.plan_id = i.plan_id JOIN recipes r ON r.recipe_id = i.recipe_id
-      WHERE p.household_id = ${householdId} AND i.plan_id = ${planId} AND i.item_id = ${itemId}
+      WHERE p.household_id = ${householdId} AND i.plan_id = ${planId} AND i.item_id = ${itemId} AND ${recipeVisibility()}
     `);
     return rows[0] ?? null;
   }
@@ -387,7 +379,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
       const rows = await tx.$queryRaw<{ item_id: number }[]>(Prisma.sql`
         WITH consumed AS (
           UPDATE leftover_batches b SET remaining_servings = b.remaining_servings - ${dto.servings}
-          FROM meal_plans p WHERE b.leftover_id = ${dto.leftoverBatchId} AND b.user_id = ${userId} AND b.remaining_servings >= ${dto.servings} AND b.expires_at > CURRENT_TIMESTAMP AND ${dto.date}::date <= b.expires_at::date AND p.plan_id = ${planId} AND p.user_id = ${userId} AND ${dto.date}::date BETWEEN p.start_date AND p.end_date AND NOT EXISTS (SELECT 1 FROM meal_plan_items i WHERE i.plan_id = p.plan_id AND i.planned_date = ${dto.date}::date AND i.slot = ${dto.slot}) RETURNING b.recipe_id
+          FROM meal_plans p WHERE b.leftover_id = ${dto.leftoverBatchId} AND b.user_id = ${userId} AND b.remaining_servings >= ${dto.servings} AND b.expires_at > CURRENT_TIMESTAMP AND ${dto.date}::date <= b.expires_at::date AND p.plan_id = ${planId} AND p.user_id = ${userId} AND ${dto.date}::date BETWEEN p.start_date AND p.end_date AND NOT EXISTS (SELECT 1 FROM meal_plan_items i WHERE i.plan_id = p.plan_id AND i.planned_date = ${dto.date}::date AND i.slot = ${dto.slot}) AND EXISTS (SELECT 1 FROM recipes r WHERE r.recipe_id = b.recipe_id AND ${recipeVisibility(userId)} FOR SHARE OF r) RETURNING b.recipe_id
         ) INSERT INTO meal_plan_items (plan_id, recipe_id, source_type, leftover_batch_id, planned_date, slot, servings)
         SELECT ${planId}, recipe_id, 'leftover', ${dto.leftoverBatchId}, ${dto.date}::date, ${dto.slot}, ${dto.servings} FROM consumed RETURNING item_id`);
       return rows[0] ? this.findPlanItemWithClient(tx, userId, planId, rows[0].item_id) : null;
@@ -401,7 +393,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
       const rows = await tx.$queryRaw<{ item_id: number }[]>(Prisma.sql`
         WITH consumed AS (
           UPDATE leftover_batches b SET remaining_servings = b.remaining_servings - ${dto.servings}
-          FROM meal_plans p WHERE b.leftover_id = ${dto.leftoverBatchId} AND b.household_id = ${householdId} AND b.remaining_servings >= ${dto.servings} AND b.expires_at > CURRENT_TIMESTAMP AND ${dto.date}::date <= b.expires_at::date AND p.plan_id = ${planId} AND p.household_id = ${householdId} AND ${dto.date}::date BETWEEN p.start_date AND p.end_date AND NOT EXISTS (SELECT 1 FROM meal_plan_items i WHERE i.plan_id = p.plan_id AND i.planned_date = ${dto.date}::date AND i.slot = ${dto.slot}) RETURNING b.recipe_id
+          FROM meal_plans p WHERE b.leftover_id = ${dto.leftoverBatchId} AND b.household_id = ${householdId} AND b.remaining_servings >= ${dto.servings} AND b.expires_at > CURRENT_TIMESTAMP AND ${dto.date}::date <= b.expires_at::date AND p.plan_id = ${planId} AND p.household_id = ${householdId} AND ${dto.date}::date BETWEEN p.start_date AND p.end_date AND NOT EXISTS (SELECT 1 FROM meal_plan_items i WHERE i.plan_id = p.plan_id AND i.planned_date = ${dto.date}::date AND i.slot = ${dto.slot}) AND EXISTS (SELECT 1 FROM recipes r WHERE r.recipe_id = b.recipe_id AND ${recipeVisibility()} FOR SHARE OF r) RETURNING b.recipe_id
         ) INSERT INTO meal_plan_items (plan_id, recipe_id, source_type, leftover_batch_id, planned_date, slot, servings)
         SELECT ${planId}, recipe_id, 'leftover', ${dto.leftoverBatchId}, ${dto.date}::date, ${dto.slot}, ${dto.servings} FROM consumed RETURNING item_id`);
       return rows[0] ? this.findPlanItemWithClient(tx, undefined, planId, rows[0].item_id, householdId) : null;
@@ -416,17 +408,14 @@ export class PlanningRepository implements PlanningRepositoryPort {
     const nextDate = date ?? this.dateText(item.planned_date);
     const nextSlot = slot ?? item.slot;
     const nextServings = servings ?? item.servings;
-    const recipeVisibility = recipeId === undefined
-      ? Prisma.sql`TRUE`
-      : Prisma.sql`EXISTS (
-          SELECT 1 FROM recipes r
-          WHERE r.recipe_id = ${nextRecipeId} AND r.status = 'published'
-        )`;
+    const visibleRecipe = Prisma.sql`EXISTS (
+      SELECT 1 FROM recipes r WHERE r.recipe_id = ${nextRecipeId} AND ${recipeVisibility()}
+    )`;
     const updated = await this.prisma.$executeRaw(Prisma.sql`
       UPDATE meal_plan_items SET recipe_id = ${nextRecipeId}, planned_date = ${nextDate}::date, slot = ${nextSlot}, servings = ${nextServings}
       FROM meal_plans p
       WHERE meal_plan_items.item_id = ${itemId} AND meal_plan_items.plan_id = ${planId} AND p.plan_id = meal_plan_items.plan_id AND p.household_id = ${householdId}
-        AND ${recipeVisibility}
+        AND ${visibleRecipe}
     `);
     if (!updated) return null;
     return this.findPlanItemForHousehold(householdId, planId, itemId);
@@ -471,7 +460,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
       SELECT i.item_id, i.label, i.quantity, i.source_recipe_id, r.recipe_name AS source_recipe_name,
              i.checked, i.created_at, i.updated_at
       FROM shopping_list_items i LEFT JOIN recipes r ON r.recipe_id = i.source_recipe_id
-      WHERE i.user_id = ${userId}
+      WHERE i.user_id = ${userId} AND (i.source_recipe_id IS NULL OR ${recipeVisibility(userId)})
       ORDER BY i.checked ASC, i.created_at ASC, i.item_id ASC
     `);
   }
@@ -479,13 +468,18 @@ export class PlanningRepository implements PlanningRepositoryPort {
   async addShoppingItem(userId: number, label: string, quantity: string | null, sourceRecipeId: number | null): Promise<ShoppingListItemRecord> {
     const rows = await this.prisma.$queryRaw<{ item_id: number }[]>(Prisma.sql`
       INSERT INTO shopping_list_items (user_id, label, quantity, source_recipe_id)
-      VALUES (${userId}, ${label}, ${quantity}, ${sourceRecipeId})
+      SELECT ${userId}, ${label}, ${quantity}, ${sourceRecipeId}
+      WHERE ${sourceRecipeId}::integer IS NULL OR EXISTS (
+        SELECT 1 FROM recipes r WHERE r.recipe_id = ${sourceRecipeId} AND ${recipeVisibility(userId)}
+      )
       ON CONFLICT (user_id, LOWER(BTRIM(label::text)), COALESCE(BTRIM(quantity::text), ''::text))
         WHERE user_id IS NOT NULL AND checked = FALSE
         DO UPDATE SET updated_at = CURRENT_TIMESTAMP
       RETURNING item_id
     `);
-    return (await this.findShoppingItem(userId, rows[0].item_id))!;
+    const item = rows[0] ? await this.findShoppingItem(userId, rows[0].item_id) : null;
+    if (!item) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
+    return item;
   }
 
   async updateShoppingItem(userId: number, itemId: number, label?: string, quantity?: string | null, checked?: boolean): Promise<ShoppingListItemRecord | null> {
@@ -510,7 +504,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
       SELECT i.item_id, i.user_id, i.household_id, i.label, i.quantity, i.source_recipe_id, r.recipe_name AS source_recipe_name,
              i.checked, i.created_at, i.updated_at
       FROM shopping_list_items i LEFT JOIN recipes r ON r.recipe_id = i.source_recipe_id
-      WHERE i.household_id = ${householdId}
+      WHERE i.household_id = ${householdId} AND (i.source_recipe_id IS NULL OR ${recipeVisibility()})
       ORDER BY i.checked ASC, i.created_at ASC, i.item_id ASC
     `);
   }
@@ -518,13 +512,18 @@ export class PlanningRepository implements PlanningRepositoryPort {
   async addShoppingItemForHousehold(householdId: number, label: string, quantity: string | null, sourceRecipeId: number | null): Promise<ShoppingListItemRecord> {
     const rows = await this.prisma.$queryRaw<{ item_id: number }[]>(Prisma.sql`
       INSERT INTO shopping_list_items (user_id, household_id, label, quantity, source_recipe_id)
-      VALUES (NULL, ${householdId}, ${label}, ${quantity}, ${sourceRecipeId})
+      SELECT NULL, ${householdId}, ${label}, ${quantity}, ${sourceRecipeId}
+      WHERE ${sourceRecipeId}::integer IS NULL OR EXISTS (
+        SELECT 1 FROM recipes r WHERE r.recipe_id = ${sourceRecipeId} AND ${recipeVisibility()}
+      )
       ON CONFLICT (household_id, LOWER(BTRIM(label::text)), COALESCE(BTRIM(quantity::text), ''::text))
         WHERE household_id IS NOT NULL AND checked = FALSE
         DO UPDATE SET updated_at = CURRENT_TIMESTAMP
       RETURNING item_id
     `);
-    return (await this.findShoppingItemForHousehold(householdId, rows[0].item_id))!;
+    const item = rows[0] ? await this.findShoppingItemForHousehold(householdId, rows[0].item_id) : null;
+    if (!item) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
+    return item;
   }
 
   async updateShoppingItemForHousehold(householdId: number, itemId: number, label?: string, quantity?: string | null, checked?: boolean): Promise<ShoppingListItemRecord | null> {
@@ -541,13 +540,14 @@ export class PlanningRepository implements PlanningRepositoryPort {
     return (await this.prisma.$executeRaw(Prisma.sql`DELETE FROM shopping_list_items WHERE household_id = ${householdId} AND item_id = ${itemId}`)) > 0;
   }
 
-  async recipeIngredients(recipeId: number): Promise<RecipeIngredientsRecord | null> {
-    const rows = await this.prisma.$queryRaw<{ name: string; ingredients: string[] }[]>(Prisma.sql`SELECT recipe_name AS name, ingredients FROM recipes WHERE recipe_id = ${recipeId}`);
+  async recipeIngredients(recipeId: number, userId?: number): Promise<RecipeIngredientsRecord | null> {
+    const rows = await this.prisma.$queryRaw<{ name: string; ingredients: string[] }[]>(Prisma.sql`SELECT recipe_name AS name, ingredients FROM recipes r WHERE r.recipe_id = ${recipeId} AND ${recipeVisibility(userId)}`);
     if (!rows[0]) return null;
     const structuredIngredients = await this.prisma.$queryRaw<StructuredShoppingIngredient[]>(Prisma.sql`
       SELECT recipe_id, name, quantity, unit, note, position
       FROM recipe_ingredients
       WHERE recipe_id = ${recipeId}
+        AND EXISTS (SELECT 1 FROM recipes r WHERE r.recipe_id = ${recipeId} AND ${recipeVisibility(userId)})
       ORDER BY position ASC, ingredient_id ASC
     `);
     return { ...rows[0], structuredIngredients: (structuredIngredients ?? []).map((ingredient) => ({
@@ -562,8 +562,8 @@ export class PlanningRepository implements PlanningRepositoryPort {
     const [recipeRows, structuredRows, nutritionRows, pantryRows] = await Promise.all([
       this.prisma.$queryRaw<{ recipe_id: number; recipe_name: string; ingredients: string[] | null }[]>(Prisma.sql`
         SELECT recipe_id, recipe_name, ingredients
-        FROM recipes
-        WHERE recipe_id = ${recipeId} AND status = 'published'
+        FROM recipes r
+        WHERE r.recipe_id = ${recipeId} AND ${recipeVisibility(householdId === undefined ? userId : undefined)}
       `),
       this.prisma.$queryRaw<Array<InventoryRecipeIngredient & { quantity_text: string | null; unit_text: string | null }>>(Prisma.sql`
         SELECT position, name, quantity, quantity_text, unit, unit_text
@@ -681,7 +681,9 @@ export class PlanningRepository implements PlanningRepositoryPort {
         const inserted = await tx.$queryRaw<{ item_id: number }[]>(Prisma.sql`
           INSERT INTO shopping_list_items (${householdId === undefined ? Prisma.sql`user_id` : Prisma.sql`household_id`}, label, quantity, source_recipe_id)
           SELECT ${householdId === undefined ? userId : householdId}, ${ingredient.ingredient_name}, ${quantity}, ${recipeId}
-          WHERE NOT EXISTS (
+          WHERE EXISTS (
+            SELECT 1 FROM recipes r WHERE r.recipe_id = ${recipeId} AND ${recipeVisibility(householdId === undefined ? userId : undefined)}
+          ) AND NOT EXISTS (
             SELECT 1 FROM shopping_list_items
             WHERE ${householdId === undefined ? Prisma.sql`user_id = ${userId}` : Prisma.sql`household_id = ${householdId}`}
               AND checked = FALSE
@@ -707,7 +709,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
   }
 
   private async findPlanItemWithClient(client: Pick<PrismaService, '$queryRaw'>, userId: number | undefined, planId: number, itemId: number, householdId?: number): Promise<MealPlanItemRecord | null> {
-    const rows = await client.$queryRaw<MealPlanItemRecord[]>(Prisma.sql`SELECT i.item_id, i.plan_id, i.recipe_id, r.recipe_name, i.source_type, i.leftover_batch_id, i.planned_date, i.slot, i.servings, CASE WHEN EXISTS (SELECT 1 FROM cooking_sessions cs WHERE cs.meal_plan_item_id = i.item_id AND cs.status IN ('active', 'paused')) THEN 'cooking' WHEN EXISTS (SELECT 1 FROM cooking_history ch WHERE ch.meal_plan_item_id = i.item_id) THEN 'completed' ELSE 'planned' END AS cooking_status, i.created_at FROM meal_plan_items i JOIN meal_plans p ON p.plan_id = i.plan_id JOIN recipes r ON r.recipe_id = i.recipe_id WHERE i.plan_id = ${planId} AND i.item_id = ${itemId} AND ${householdId === undefined ? Prisma.sql`p.user_id = ${userId}` : Prisma.sql`p.household_id = ${householdId}`}`);
+    const rows = await client.$queryRaw<MealPlanItemRecord[]>(Prisma.sql`SELECT i.item_id, i.plan_id, i.recipe_id, r.recipe_name, i.source_type, i.leftover_batch_id, i.planned_date, i.slot, i.servings, CASE WHEN EXISTS (SELECT 1 FROM cooking_sessions cs WHERE cs.meal_plan_item_id = i.item_id AND cs.status IN ('active', 'paused')) THEN 'cooking' WHEN EXISTS (SELECT 1 FROM cooking_history ch WHERE ch.meal_plan_item_id = i.item_id) THEN 'completed' ELSE 'planned' END AS cooking_status, i.created_at FROM meal_plan_items i JOIN meal_plans p ON p.plan_id = i.plan_id JOIN recipes r ON r.recipe_id = i.recipe_id WHERE i.plan_id = ${planId} AND i.item_id = ${itemId} AND ${householdId === undefined ? Prisma.sql`p.user_id = ${userId}` : Prisma.sql`p.household_id = ${householdId}`} AND ${recipeVisibility(householdId === undefined ? userId : undefined)}`);
     return rows[0] ?? null;
   }
 
@@ -716,7 +718,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
       SELECT i.item_id, i.label, i.quantity, i.source_recipe_id, r.recipe_name AS source_recipe_name,
              i.checked, i.created_at, i.updated_at
       FROM shopping_list_items i LEFT JOIN recipes r ON r.recipe_id = i.source_recipe_id
-      WHERE i.user_id = ${userId} AND i.item_id = ${itemId}
+      WHERE i.user_id = ${userId} AND i.item_id = ${itemId} AND (i.source_recipe_id IS NULL OR ${recipeVisibility(userId)})
     `).then((rows) => rows[0] ?? null);
   }
 
@@ -725,7 +727,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
       SELECT i.item_id, i.user_id, i.household_id, i.label, i.quantity, i.source_recipe_id, r.recipe_name AS source_recipe_name,
              i.checked, i.created_at, i.updated_at
       FROM shopping_list_items i LEFT JOIN recipes r ON r.recipe_id = i.source_recipe_id
-      WHERE i.household_id = ${householdId} AND i.item_id = ${itemId}
+      WHERE i.household_id = ${householdId} AND i.item_id = ${itemId} AND (i.source_recipe_id IS NULL OR ${recipeVisibility()})
     `).then((rows) => rows[0] ?? null);
   }
 

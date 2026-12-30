@@ -145,7 +145,7 @@ export class PlanningService {
   listShoppingListForHousehold(householdId: number) { return this.repository.listShoppingItemsForHousehold(householdId).then((items) => ({ items })); }
 
   async addShoppingItem(userId: number, dto: AddShoppingListItemDto) {
-    if (dto.sourceRecipeId && !(await this.repository.recipeExists(dto.sourceRecipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
+    if (dto.sourceRecipeId && !(await this.repository.canPlanPersonalRecipe(userId, dto.sourceRecipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
     const item = await this.repository.addShoppingItem(userId, this.normalizeName(dto.label), dto.quantity?.trim() || null, dto.sourceRecipeId ?? null);
     return { item };
   }
@@ -168,7 +168,7 @@ export class PlanningService {
   }
 
   async addShoppingItemForHousehold(householdId: number, dto: AddShoppingListItemDto) {
-    if (dto.sourceRecipeId && !(await this.repository.recipeExists(dto.sourceRecipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
+    if (dto.sourceRecipeId && !(await this.repository.canPlanHouseholdRecipe(dto.sourceRecipeId))) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
     const item = await this.repository.addShoppingItemForHousehold(householdId, this.normalizeName(dto.label), dto.quantity?.trim() || null, dto.sourceRecipeId ?? null);
     return { item };
   }
@@ -191,7 +191,7 @@ export class PlanningService {
   }
 
   async addRecipeIngredients(userId: number, recipeId: number) {
-    const recipe = await this.repository.recipeIngredients(recipeId);
+    const recipe = await this.repository.recipeIngredients(recipeId, userId);
     if (!recipe) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
     const items = [];
     for (const ingredient of recipe.ingredients ?? []) {
@@ -214,7 +214,7 @@ export class PlanningService {
 
   async addRecipeIngredientsFromRecipes(userId: number, recipeIds: number[]) {
     const uniqueRecipeIds = [...new Set(recipeIds.map(Number))];
-    const recipes = await Promise.all(uniqueRecipeIds.map((recipeId) => this.repository.recipeIngredients(recipeId)));
+    const recipes = await Promise.all(uniqueRecipeIds.map((recipeId) => this.repository.recipeIngredients(recipeId, userId)));
     if (recipes.some((recipe) => !recipe)) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
 
     const structured: Array<StructuredShoppingIngredient & { sourceRecipeId: number }> = [];

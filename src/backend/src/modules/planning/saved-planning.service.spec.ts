@@ -45,9 +45,11 @@ describe('SavedPlanningService', () => {
       { relative_day: 2, recipe_id: 12, slot: 'lunch', servings: 2 },
     ]);
 
+    repo.createPlanItemsFromTemplate.mockResolvedValue(2);
+
     const result = await new SavedPlanningService(repo).applyTemplate(42, 3, { planId: 9, from: '2026-09-07', to: '2026-09-13' });
 
-    expect(repo.createPlanItemsFromTemplate).toHaveBeenCalledWith(9, [
+    expect(repo.createPlanItemsFromTemplate).toHaveBeenCalledWith(42, 9, [
       { recipe_id: 11, date: '2026-09-07', slot: 'dinner', servings: 4 },
       { recipe_id: 12, date: '2026-09-09', slot: 'lunch', servings: 2 },
     ]);

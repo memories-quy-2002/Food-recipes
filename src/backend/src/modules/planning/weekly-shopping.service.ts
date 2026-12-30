@@ -27,6 +27,10 @@ export class WeeklyShoppingService {
   ) {}
 
   async preview(userId: number, input: WeeklyShoppingInput, householdId?: number): Promise<WeeklyShoppingPreview> {
+    return (await this.buildPreview(userId, input, householdId)).preview;
+  }
+
+  private async buildPreview(userId: number, input: WeeklyShoppingInput, householdId?: number): Promise<{ preview: WeeklyShoppingPreview; recipeIds: number[] }> {
     const { planId, from, to } = input;
     const fromDate = Date.parse(from + 'T00:00:00Z');
     const toDate = Date.parse(to + 'T00:00:00Z');
@@ -83,13 +87,16 @@ export class WeeklyShoppingService {
     });
     const snapshot = createHash('sha256').update(source).digest('hex');
     return {
-      planId, from, to, snapshot, mealCount: pendingMeals.length,
-      items: calculation.items, needsDetails: calculation.needsDetails, skippedRecipes,
+      preview: {
+        planId, from, to, snapshot, mealCount: pendingMeals.length,
+        items: calculation.items, needsDetails: calculation.needsDetails, skippedRecipes,
+      },
+      recipeIds: [...new Set(readyMeals.map((meal) => meal.recipeId))],
     };
   }
 
   async confirm(userId: number, input: ConfirmWeeklyShoppingInput, householdId?: number) {
-    const preview = await this.preview(userId, input, householdId);
+    const { preview, recipeIds } = await this.buildPreview(userId, input, householdId);
     if (preview.snapshot !== input.snapshot) {
       throw new ConflictException({
         code: 'WEEKLY_SHOPPING_STALE_PREVIEW',
@@ -99,7 +106,7 @@ export class WeeklyShoppingService {
 
     const newItems = preview.items.filter((item) => !item.alreadyListed);
     const addedShoppingItems = newItems.length
-      ? await this.writer.addItems(userId, householdId, newItems)
+      ? await this.writer.addItems(userId, householdId, newItems, recipeIds)
       : 0;
     return { ...preview, addedShoppingItems };
   }
