@@ -7,6 +7,7 @@ describe('PlanningService', () => {
     listPlans: jest.fn(),
     findPlan: jest.fn(),
     createPlan: jest.fn(),
+    createGeneratedPlan: jest.fn(),
     updatePlan: jest.fn(),
     deletePlan: jest.fn(),
     listPlansForHousehold: jest.fn(),

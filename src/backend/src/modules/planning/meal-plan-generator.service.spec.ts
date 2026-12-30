@@ -48,10 +48,18 @@ const candidate = (recipeId: number, overrides: Partial<RecommendationCandidate>
   ...overrides,
 });
 
-const repository = () => ({
-  createPlan: jest.fn().mockResolvedValue({ plan_id: 10, name: 'Week', start_date: '2026-08-24', end_date: '2026-08-30', created_at: new Date(), updated_at: new Date() }),
-  addPlanItem: jest.fn().mockImplementation(async (_userId, planId, recipeId, date, slot, servings) => ({ item_id: recipeId, plan_id: planId, recipe_id: recipeId, recipe_name: `Recipe ${recipeId}`, planned_date: date, slot, servings, cooking_status: 'planned', created_at: new Date() })),
-});
+const repository = () => {
+  const plan = { plan_id: 10, name: 'Week', start_date: '2026-08-24', end_date: '2026-08-30', created_at: new Date(), updated_at: new Date() };
+  const items: Array<{ recipe_id: number }> = [];
+  return {
+    createGeneratedPlan: jest.fn().mockImplementation(async (_userId, _name, _from, _to, slots) => {
+      items.push(...slots.map(({ recipeId }: { recipeId: number }) => ({ recipe_id: recipeId })));
+      return { plan, items: [...items] };
+    }),
+    findPlan: jest.fn().mockResolvedValue(plan),
+    listPlanItems: jest.fn().mockImplementation(async () => [...items]),
+  };
+};
 
 const input = (overrides: Record<string, unknown> = {}) => ({
   name: 'Week',
@@ -71,7 +79,7 @@ describe('MealPlanGeneratorService', () => {
       { build: jest.fn().mockResolvedValue(context({ preferences: { ...context().preferences, avoidedAllergens: new Set(['peanuts']) } })) },
       { listPublished: jest.fn().mockResolvedValue([candidate(1, { allergenTags: ['peanuts'] }), candidate(2)]) },
       new RecommendationScorer(),
-      repository() as unknown as Pick<PlanningRepositoryPort, 'createPlan' | 'addPlanItem'>,
+      repository() as unknown as Pick<PlanningRepositoryPort, 'createGeneratedPlan' | 'findPlan' | 'listPlanItems'>,
     );
 
     const result = await service.generatePreview(7, input());
@@ -84,7 +92,7 @@ describe('MealPlanGeneratorService', () => {
       { build: jest.fn().mockResolvedValue(context()) },
       { listPublished: jest.fn().mockResolvedValue([candidate(1), candidate(2)]) },
       new RecommendationScorer(),
-      repository() as unknown as Pick<PlanningRepositoryPort, 'createPlan' | 'addPlanItem'>,
+      repository() as unknown as Pick<PlanningRepositoryPort, 'createGeneratedPlan' | 'findPlan' | 'listPlanItems'>,
     );
 
     const result = await service.generatePreview(7, input({ lockedItems: [{ date: '2026-08-24', slot: 'dinner', servings: 2, recipeId: 2 }] }));
@@ -97,7 +105,7 @@ describe('MealPlanGeneratorService', () => {
       { build: jest.fn().mockResolvedValue(context()) },
       { listPublished: jest.fn().mockResolvedValue([candidate(1), candidate(2)]) },
       new RecommendationScorer(),
-      repository() as unknown as Pick<PlanningRepositoryPort, 'createPlan' | 'addPlanItem'>,
+      repository() as unknown as Pick<PlanningRepositoryPort, 'createGeneratedPlan' | 'findPlan' | 'listPlanItems'>,
     );
 
     const result = await service.generatePreview(7, input());
@@ -110,7 +118,7 @@ describe('MealPlanGeneratorService', () => {
       { build: jest.fn().mockResolvedValue(context()) },
       { listPublished: jest.fn().mockResolvedValue([candidate(1), candidate(2), candidate(3)]) },
       new RecommendationScorer(),
-      repository() as unknown as Pick<PlanningRepositoryPort, 'createPlan' | 'addPlanItem'>,
+      repository() as unknown as Pick<PlanningRepositoryPort, 'createGeneratedPlan' | 'findPlan' | 'listPlanItems'>,
     );
 
     const result = await service.generatePreview(7, input({ targetMeals: 3, slots: undefined }));
@@ -123,7 +131,7 @@ describe('MealPlanGeneratorService', () => {
       { build: jest.fn().mockResolvedValue(context({ preferences: { ...context().preferences, avoidedAllergens: new Set(['peanuts']) } })) },
       { listPublished: jest.fn().mockResolvedValue([candidate(1, { allergenTags: ['peanuts'] })]) },
       new RecommendationScorer(),
-      repository() as unknown as Pick<PlanningRepositoryPort, 'createPlan' | 'addPlanItem'>,
+      repository() as unknown as Pick<PlanningRepositoryPort, 'createGeneratedPlan' | 'findPlan' | 'listPlanItems'>,
     );
 
     await expect(service.generatePreview(7, input())).rejects.toMatchObject({ response: { code: 'MEAL_PLAN_GENERATION_IMPOSSIBLE' } });
@@ -135,13 +143,48 @@ describe('MealPlanGeneratorService', () => {
       { build: jest.fn().mockResolvedValue(context()) },
       { listPublished: jest.fn().mockResolvedValue([candidate(1), candidate(2)]) },
       new RecommendationScorer(),
-      persistence as unknown as Pick<PlanningRepositoryPort, 'createPlan' | 'addPlanItem'>,
+      persistence as unknown as Pick<PlanningRepositoryPort, 'createGeneratedPlan' | 'findPlan' | 'listPlanItems'>,
     );
 
     const preview = await service.generatePreview(7, input({ targetMeals: 1, slots: [{ date: '2026-08-24', slot: 'dinner', servings: 2 }] }));
     await service.createFromPreview(7, { previewToken: preview.previewToken, items: [{ ...preview.items[0], recipeId: 999 }] } as never);
 
-    expect(persistence.addPlanItem).toHaveBeenCalledWith(7, 10, preview.items[0].recipeId, '2026-08-24', 'dinner', 2);
-    expect(persistence.addPlanItem).not.toHaveBeenCalledWith(7, 10, 999, expect.anything(), expect.anything(), expect.anything());
+    expect(persistence.createGeneratedPlan).toHaveBeenCalledWith(7, 'Week', '2026-08-24', '2026-08-30', [
+      { recipeId: preview.items[0].recipeId, date: '2026-08-24', slot: 'dinner', servings: 2 },
+    ]);
+  });
+
+  it('returns the same committed plan for overlapping confirmations of one preview', async () => {
+    const persistence = repository();
+    const service = new MealPlanGeneratorService(
+      { build: jest.fn().mockResolvedValue(context()) },
+      { listPublished: jest.fn().mockResolvedValue([candidate(1), candidate(2)]) },
+      new RecommendationScorer(),
+      persistence as unknown as Pick<PlanningRepositoryPort, 'createGeneratedPlan' | 'findPlan' | 'listPlanItems'>,
+    );
+    const { previewToken } = await service.generatePreview(7, input());
+
+    const [first, second] = await Promise.all([
+      service.createFromPreview(7, { previewToken }),
+      service.createFromPreview(7, { previewToken }),
+    ]);
+
+    expect(second).toEqual(first);
+    expect(persistence.createGeneratedPlan).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the original result when a completed confirmation is retried', async () => {
+    const persistence = repository();
+    const service = new MealPlanGeneratorService(
+      { build: jest.fn().mockResolvedValue(context()) },
+      { listPublished: jest.fn().mockResolvedValue([candidate(1), candidate(2)]) },
+      new RecommendationScorer(),
+      persistence as unknown as Pick<PlanningRepositoryPort, 'createGeneratedPlan' | 'findPlan' | 'listPlanItems'>,
+    );
+    const { previewToken } = await service.generatePreview(7, input());
+
+    const first = await service.createFromPreview(7, { previewToken });
+    await expect(service.createFromPreview(7, { previewToken })).resolves.toEqual(first);
+    expect(persistence.createGeneratedPlan).toHaveBeenCalledTimes(1);
   });
 });

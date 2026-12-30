@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { MealPlanSlot } from './dto/add-meal-plan-item.dto';
@@ -13,6 +13,8 @@ import {
 
 export type MealPlanRecord = { plan_id: number; user_id?: number | null; household_id?: number | null; name: string; start_date: Date | string; end_date: Date | string; created_at: Date; updated_at: Date };
 export type MealPlanItemRecord = { item_id: number; plan_id: number; recipe_id: number; recipe_name: string; source_type: 'recipe' | 'leftover' | 'external'; leftover_batch_id: number | null; planned_date: Date | string; slot: MealPlanSlot; servings: number; cooking_status: 'planned' | 'cooking' | 'completed'; created_at: Date };
+export type GeneratedPlanSlot = { recipeId: number; date: string; slot: MealPlanSlot; servings: number };
+export type GeneratedPlanRecord = { plan: MealPlanRecord; items: MealPlanItemRecord[] };
 export type ShoppingListItemRecord = { item_id: number; user_id?: number | null; household_id?: number | null; label: string; quantity: string | null; source_recipe_id: number | null; source_recipe_name: string | null; checked: boolean; created_at: Date; updated_at: Date };
 export type StructuredShoppingIngredient = { name: string; quantity: number | null; unit: string | null; note: string | null; position: number; recipe_id?: number };
 export type RecipeIngredientsRecord = { name: string; ingredients: string[]; structuredIngredients?: StructuredShoppingIngredient[] };
@@ -39,6 +41,7 @@ export type PrepareRecipeIngredientsRecord = {
 export interface PlanningRepositoryPort {
   listPlans(userId: number, from?: string, to?: string): Promise<MealPlanRecord[]>;
   findPlan(userId: number, planId: number): Promise<MealPlanRecord | null>;
+  createGeneratedPlan(userId: number, name: string, from: string, to: string, slots: readonly GeneratedPlanSlot[]): Promise<GeneratedPlanRecord>;
   createPlan(userId: number, name: string, from: string, to: string): Promise<MealPlanRecord>;
   updatePlan(userId: number, planId: number, name: string, from: string, to: string): Promise<MealPlanRecord | null>;
   deletePlan(userId: number, planId: number): Promise<boolean>;
@@ -106,7 +109,24 @@ export class PlanningRepository implements PlanningRepositoryPort {
   }
 
   async createPlan(userId: number, name: string, from: string, to: string): Promise<MealPlanRecord> {
-    const rows = await this.prisma.$queryRaw<MealPlanRecord[]>(Prisma.sql`
+    return this.createPlanWithClient(this.prisma, userId, name, from, to);
+  }
+
+  async createGeneratedPlan(userId: number, name: string, from: string, to: string, slots: readonly GeneratedPlanSlot[]): Promise<GeneratedPlanRecord> {
+    return this.prisma.$transaction(async (tx) => {
+      const plan = await this.createPlanWithClient(tx, userId, name, from, to);
+      const items: MealPlanItemRecord[] = [];
+      for (const { recipeId, date, slot, servings } of slots) {
+        const item = await this.addPersonalRecipeWithClient(tx, userId, plan.plan_id, recipeId, date, slot, servings);
+        if (!item) throw new NotFoundException({ code: 'RECIPE_NOT_FOUND', message: 'Recipe not found' });
+        items.push(item);
+      }
+      return { plan, items };
+    });
+  }
+
+  private async createPlanWithClient(client: Pick<PrismaService, '$queryRaw'>, userId: number, name: string, from: string, to: string): Promise<MealPlanRecord> {
+    const rows = await client.$queryRaw<MealPlanRecord[]>(Prisma.sql`
       INSERT INTO meal_plans (user_id, name, start_date, end_date)
       VALUES (${userId}, ${name}, ${from}::date, ${to}::date)
       RETURNING plan_id, name, start_date, end_date, created_at, updated_at
@@ -245,7 +265,11 @@ export class PlanningRepository implements PlanningRepositoryPort {
   }
 
   async addPlanItem(userId: number, planId: number, recipeId: number, date: string, slot: MealPlanSlot, servings: number): Promise<MealPlanItemRecord | null> {
-    const rows = await this.prisma.$queryRaw<{ item_id: number }[]>(Prisma.sql`
+    return this.addPersonalRecipeWithClient(this.prisma, userId, planId, recipeId, date, slot, servings);
+  }
+
+  private async addPersonalRecipeWithClient(client: Pick<PrismaService, '$queryRaw'>, userId: number, planId: number, recipeId: number, date: string, slot: MealPlanSlot, servings: number): Promise<MealPlanItemRecord | null> {
+    const rows = await client.$queryRaw<{ item_id: number }[]>(Prisma.sql`
       INSERT INTO meal_plan_items (plan_id, recipe_id, planned_date, slot, servings)
       SELECT p.plan_id, r.recipe_id, ${date}::date, ${slot}, ${servings}
       FROM meal_plans p CROSS JOIN recipes r
@@ -253,7 +277,7 @@ export class PlanningRepository implements PlanningRepositoryPort {
         AND (r.status = 'published' OR r.user_id = ${userId})
       RETURNING item_id
     `);
-    return rows[0] ? this.findPlanItem(userId, planId, rows[0].item_id) : null;
+    return rows[0] ? this.findPlanItemWithClient(client, userId, planId, rows[0].item_id) : null;
   }
 
   async updatePlanItem(userId: number, planId: number, itemId: number, recipeId?: number, date?: string, slot?: MealPlanSlot, servings?: number): Promise<MealPlanItemRecord | null> {
