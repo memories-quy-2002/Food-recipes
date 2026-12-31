@@ -25,6 +25,19 @@ describe("home feed query contract", () => {
 		);
 	});
 
+	it("keeps Use soon additions from displacing primary discoveries", () => {
+		const recipes = getHomeFeedRecipes({
+			personalized: true,
+			sections: [
+				{ key: "use_soon", title: "Use soon", description: "Expiring items", recipes: [{ recipe_id: 9, recipe_name: "Soon One" }, { recipe_id: 10, recipe_name: "Soon Two" }] },
+				{ key: "recommended", title: "Recommended", description: "For you", recipes: [{ recipe_id: 1, recipe_name: "Featured One" }, { recipe_id: 2, recipe_name: "Featured Two" }] },
+				{ key: "popular", title: "Popular", description: "Popular", recipes: [{ recipe_id: 3, recipe_name: "Featured Three" }] },
+			],
+		} as never);
+
+		expect(recipes.map((recipe) => recipe.recipe_id)).toEqual([1, 2, 3, 9, 10]);
+	});
+
 	it("deduplicates and bounds discovery recipes from feed sections", () => {
 		const recipes = getHomeFeedRecipes({
 			personalized: false,
