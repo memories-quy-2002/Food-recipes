@@ -87,15 +87,15 @@ describe('HomeFeedService', () => {
     ]);
     expect(result.sections[0]).toMatchObject({ context: { active_session: kitchen.active_session }, recipes: [] });
     expect(result.sections[1].recipes).toBe(useSoon);
-    expect(result.sections[1].description).toMatch(/expiring in the next 3 days/i);
-    expect(result.sections[1].description).toMatch(/compatible units/i);
+    expect(result.sections[1].description).toMatch(/expiring within 3 days/i);
+    expect(result.sections[1].description).toMatch(/fewest missing amounts/i);
     expect(result.sections[2].recipes).toEqual([
       { ...hydratedRecommendations[1], recommendation_score: 0.91, reasons: ['Matches meals you rated highly.'] },
       { ...hydratedRecommendations[0], recommendation_score: 0.72, reasons: ['Fits your cooking time.'] },
     ]);
     expect(result.sections[3]).toMatchObject({ context: { next_meal: kitchen.next_meal }, recipes: planned });
     expect(repository.listPlanned).toHaveBeenCalledWith(42, 6);
-    expect(repository.listFromPantry).toHaveBeenCalledWith(42, 8);
+    expect(repository.listFromPantry).toHaveBeenCalledWith(42, 8, 4);
     expect(repository.listSaved).toHaveBeenCalledWith(42, 6);
     expect(recommendationService.recommend).toHaveBeenCalledWith(42, { limit: 8, surface: 'home' });
     expect(findPublishedByIds).toHaveBeenCalledWith([6, 5]);

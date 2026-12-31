@@ -200,4 +200,27 @@ describe("PersonalizedHomeFeed accessibility", () => {
 		fireEvent.click(action);
 		expect(mutate).not.toHaveBeenCalled();
 	});
+
+	it("explains pantry shortages and lets people scale the use soon section", () => {
+		useHomeFeedQueryMock.mockReturnValue(createQueryState([{
+			key: "use_soon",
+			title: "Use soon",
+			description: "Recipes that use expiring pantry items.",
+			recipes: [createRecipe({
+				pantry_servings: 4,
+				pantry_missing_count: 1,
+				pantry_unknown_count: 1,
+				pantry_expiring_count: 2,
+				pantry_missing_ingredients: [{ name: "Flour", quantity: 300, unit: "GRAM" }],
+			})],
+		}]));
+
+		renderFeed();
+
+		expect(screen.getByLabelText("Use soon servings")).toHaveValue("4");
+		expect(screen.getByText("1 ingredient still needed · 1 amount unavailable")).toBeInTheDocument();
+		expect(screen.getByText("Flour: 300 g needed")).toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("Use soon servings"), { target: { value: "6" } });
+		expect(useHomeFeedQueryMock).toHaveBeenLastCalledWith(true, 6);
+	});
 });

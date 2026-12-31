@@ -4,9 +4,10 @@ import axios from "@/shared/api/axios";
 import { apiRoutes } from "@/shared/api/routes";
 import type { HomeFeedResponse } from "@/shared/api/contracts";
 
-export const createHomeFeedQueryKey = (isAuthenticated: boolean) => [
+export const createHomeFeedQueryKey = (isAuthenticated: boolean, servings = 4) => [
 	"home-feed",
 	isAuthenticated ? "personalized" : "public",
+	isAuthenticated ? servings : null,
 ] as const;
 
 export const getHomeFeedRoute = (isAuthenticated: boolean) =>
@@ -34,18 +35,20 @@ export const getHomeFeedRecipes = (
 
 export const fetchHomeFeed = async (
 	isAuthenticated: boolean,
+	servings = 4,
 	signal?: AbortSignal,
 ): Promise<HomeFeedResponse> => {
 	const response = await axios.get<HomeFeedResponse>(getHomeFeedRoute(isAuthenticated), {
+		params: isAuthenticated ? { servings } : undefined,
 		signal,
 	});
 	return response.data;
 };
 
-export const useHomeFeedQuery = (isAuthenticated: boolean) =>
+export const useHomeFeedQuery = (isAuthenticated: boolean, servings = 4) =>
 	useQuery({
-		queryKey: createHomeFeedQueryKey(isAuthenticated),
-		queryFn: ({ signal }) => fetchHomeFeed(isAuthenticated, signal),
+		queryKey: createHomeFeedQueryKey(isAuthenticated, servings),
+		queryFn: ({ signal }) => fetchHomeFeed(isAuthenticated, servings, signal),
 		staleTime: 60_000,
 		retry: 1,
 	});

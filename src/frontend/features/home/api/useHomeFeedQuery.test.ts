@@ -9,8 +9,9 @@ import {
 
 describe("home feed query contract", () => {
 	it("separates public and personalized cache entries", () => {
-		expect(createHomeFeedQueryKey(false)).toEqual(["home-feed", "public"]);
-		expect(createHomeFeedQueryKey(true)).toEqual(["home-feed", "personalized"]);
+		expect(createHomeFeedQueryKey(false)).toEqual(["home-feed", "public", null]);
+		expect(createHomeFeedQueryKey(true)).toEqual(["home-feed", "personalized", 4]);
+		expect(createHomeFeedQueryKey(true, 7)).toEqual(["home-feed", "personalized", 7]);
 	});
 
 	it("uses the authenticated endpoint only for signed-in users", () => {
