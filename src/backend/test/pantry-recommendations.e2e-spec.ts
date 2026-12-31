@@ -127,7 +127,7 @@ suite('PostgreSQL pantry recommendations', () => {
 		expect(convertedResult?.pantry_match_count).toBe(0);
 		expect(convertedResult?.pantry_missing_ingredients).toEqual([{ name: `${testTag} rice`, quantity: 1000, unit: 'GRAM' }]);
 		const milkResult = ownerResults.find((recipe) => recipe.recipe_id === insufficientStock.id);
-		expect(milkResult?.pantry_missing_ingredients).toEqual([{ name: `${testTag} milk`, quantity: 1500, unit: 'LITER' }]);
+		expect(milkResult?.pantry_missing_ingredients).toEqual([{ name: `${testTag} milk`, quantity: 1.5, unit: 'LITER' }]);
 		expect(ownerResults.every((recipe) => recipe.pantry_servings === 4)).toBe(true);
 
 		const otherUserResults = await repository.listFromPantry(otherUserId, 20);
