@@ -77,7 +77,7 @@ suite('PostgreSQL pantry recommendations', () => {
 	const createPantryItem = async (userId: number, name: string, quantity: number, unit: string, expiryDays: number): Promise<void> => {
 		const rows = await prisma.$queryRaw<{ pantry_id: number }[]>(Prisma.sql`
 			INSERT INTO pantry_items (user_id, name, have, quantity, unit, expires_at)
-			VALUES (${userId}, ${name}, TRUE, ${quantity}, ${unit}, CURRENT_DATE + ${expiryDays})
+			VALUES (${userId}, ${name}, TRUE, ${quantity}, ${unit}, CURRENT_DATE + CAST(${expiryDays} AS INTEGER))
 			RETURNING pantry_id
 		`);
 		pantryIds.push(Number(rows[0].pantry_id));
