@@ -50,7 +50,7 @@ async function stubRecipeApi(page) {
 			body: JSON.stringify({ statusCode: 401, message: "Refresh token is required" }),
 		})
 	);
-	await page.route("**/home-feed", (route) =>
+	await page.route("**/home-feed*", (route) =>
 		route.fulfill({
 			status: 200,
 			contentType: "application/json",

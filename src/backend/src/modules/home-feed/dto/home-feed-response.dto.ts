@@ -56,6 +56,21 @@ export class HomeFeedRecipeDto {
   pantry_match_count?: number;
 
   @ApiProperty({ required: false })
+  pantry_missing_count?: number;
+
+  @ApiProperty({ required: false })
+  pantry_unknown_count?: number;
+
+  @ApiProperty({ required: false })
+  pantry_expiring_count?: number;
+
+  @ApiProperty({ required: false })
+  pantry_servings?: number;
+
+  @ApiProperty({ required: false, type: [Object] })
+  pantry_missing_ingredients?: Array<{ name: string; quantity: number | null; unit: string | null }>;
+
+  @ApiProperty({ required: false })
   recommendation_score?: number;
 
   @ApiProperty({ type: [String], required: false })

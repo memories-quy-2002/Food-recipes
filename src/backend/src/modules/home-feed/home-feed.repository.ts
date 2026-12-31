@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
+import { normalizePantryUnit } from '../pantry/pantry-inventory';
+import { calculatePantryRecommendation, type PantryRecommendationIngredient } from './pantry-recommendation';
 
 export type HomeFeedRecipe = {
   recipe_id: number;
@@ -21,6 +23,11 @@ export type HomeFeedRecipe = {
   num_ratings: number;
   dietary_tags: string[];
   pantry_match_count?: number;
+  pantry_missing_count?: number;
+  pantry_unknown_count?: number;
+  pantry_expiring_count?: number;
+  pantry_servings?: number;
+  pantry_missing_ingredients?: Array<{ name: string; quantity: number | null; unit: string | null }>;
   recommendation_score?: number;
   reasons?: string[];
 };
@@ -62,7 +69,7 @@ export interface HomeFeedRepositoryPort {
   listQuick(limit: number): Promise<HomeFeedRecipe[]>;
   listSaved(userId: number, limit: number): Promise<HomeFeedRecipe[]>;
   listPlanned(userId: number, limit: number): Promise<HomeFeedRecipe[]>;
-  listFromPantry(userId: number, limit: number): Promise<HomeFeedRecipe[]>;
+  listFromPantry(userId: number, limit: number, servings?: number): Promise<HomeFeedRecipe[]>;
   listRecommended(userId: number, limit: number): Promise<HomeFeedRecipe[]>;
   findPublishedByIds(recipeIds: number[]): Promise<HomeFeedRecipe[]>;
   getKitchenState(userId: number): Promise<KitchenState>;
@@ -170,40 +177,128 @@ export class HomeFeedRepository implements HomeFeedRepositoryPort {
     return normalizeRows(rows);
   }
 
-  async listFromPantry(userId: number, limit: number): Promise<HomeFeedRecipe[]> {
-    const rows = await this.prisma.$queryRaw<HomeFeedRecipe[]>(Prisma.sql`
-      SELECT ${recipeProjection}, COUNT(DISTINCT structured_ingredient.ingredient_id)::int AS pantry_match_count
-      FROM recipes r
+  async listFromPantry(userId: number, limit: number, servings = 4): Promise<HomeFeedRecipe[]> {
+    type Row = HomeFeedRecipe & {
+      base_servings: number | null;
+      ingredient_id: number;
+      ingredient_name: string;
+      required_quantity: number | string | null;
+      required_unit: string | null;
+      pantry_id: number | null;
+      pantry_name: string | null;
+      pantry_quantity: number | string | null;
+      pantry_unit: string | null;
+      expires_at: Date | null;
+    };
+    const rows = await this.prisma.$queryRaw<Row[]>(Prisma.sql`
+      WITH candidate_recipes AS (
+        SELECT r.recipe_id
+        FROM recipes r
+        WHERE r.status = 'published'
+          AND EXISTS (
+            SELECT 1
+            FROM recipe_ingredients expiring_ingredient
+            JOIN pantry_items expiring_pantry
+              ON expiring_pantry.user_id = ${userId}
+              AND expiring_pantry.have = TRUE
+              AND expiring_pantry.quantity > 0
+              AND expiring_pantry.expires_at BETWEEN CURRENT_DATE AND CURRENT_DATE + 3
+              AND LOWER(expiring_ingredient.name) LIKE '%' || LOWER(expiring_pantry.name) || '%'
+            WHERE expiring_ingredient.recipe_id = r.recipe_id
+          )
+        ORDER BY r.date_added DESC NULLS LAST, r.recipe_id DESC
+        LIMIT 80
+      )
+      SELECT
+        r.recipe_id, r.recipe_name, r.recipe_description,
+        r.prep_time_minutes, r.cook_time_minutes,
+        r.prep_time_minutes + r.cook_time_minutes AS total_time_minutes,
+        r.date_added, r.image_url, r.user_id,
+        m.meal_id, m.meal_name, m.meal_description,
+        c.category_id, c.category_name,
+        COALESCE((SELECT ROUND(AVG(rt.score), 1)::float8 FROM rating rt WHERE rt.recipe_id = r.recipe_id), 0)::float8 AS overall_score,
+        (SELECT COUNT(*)::int FROM rating rt WHERE rt.recipe_id = r.recipe_id) AS num_ratings,
+        COALESCE((SELECT jsonb_agg(rdt.tag ORDER BY rdt.tag) FROM recipe_dietary_tags rdt WHERE rdt.recipe_id = r.recipe_id), '[]'::jsonb) AS dietary_tags,
+        rn.servings AS base_servings,
+        ri.ingredient_id, ri.name AS ingredient_name,
+        ri.quantity::float8 AS required_quantity, ri.unit AS required_unit,
+        pantry.pantry_id, pantry.name AS pantry_name, pantry.quantity::float8 AS pantry_quantity,
+        pantry.unit AS pantry_unit, pantry.expires_at
+      FROM candidate_recipes candidate
+      JOIN recipes r ON r.recipe_id = candidate.recipe_id
       JOIN meals m ON m.meal_id = r.meal_id
       JOIN categories c ON c.category_id = r.category_id
-      LEFT JOIN rating rt ON rt.recipe_id = r.recipe_id
-      JOIN recipe_ingredients structured_ingredient
-        ON structured_ingredient.recipe_id = r.recipe_id
-      JOIN pantry_items pantry
+      JOIN recipe_ingredients ri ON ri.recipe_id = r.recipe_id
+      LEFT JOIN recipe_nutrition rn ON rn.recipe_id = r.recipe_id
+      LEFT JOIN pantry_items pantry
         ON pantry.user_id = ${userId}
         AND pantry.have = TRUE
         AND pantry.quantity > 0
-        AND structured_ingredient.quantity > 0
-        AND pantry.expires_at BETWEEN CURRENT_DATE AND CURRENT_DATE + 3
-        AND LOWER(structured_ingredient.name) LIKE '%' || LOWER(pantry.name) || '%'
-        AND CASE
-          WHEN structured_ingredient.unit = pantry.unit THEN structured_ingredient.quantity <= pantry.quantity
-          WHEN structured_ingredient.unit = 'GRAM' AND pantry.unit = 'KILOGRAM'
-            THEN structured_ingredient.quantity <= pantry.quantity * 1000
-          WHEN structured_ingredient.unit = 'KILOGRAM' AND pantry.unit = 'GRAM'
-            THEN structured_ingredient.quantity * 1000 <= pantry.quantity
-          WHEN structured_ingredient.unit = 'MILLILITER' AND pantry.unit = 'LITER'
-            THEN structured_ingredient.quantity <= pantry.quantity * 1000
-          WHEN structured_ingredient.unit = 'LITER' AND pantry.unit = 'MILLILITER'
-            THEN structured_ingredient.quantity * 1000 <= pantry.quantity
-          ELSE FALSE
-        END
-      WHERE r.status = 'published'
-      GROUP BY ${recipeGroupBy}
-      ORDER BY pantry_match_count DESC, overall_score DESC, total_time_minutes ASC, r.recipe_id DESC
-      LIMIT ${limit}
+        AND LOWER(ri.name) LIKE '%' || LOWER(pantry.name) || '%'
+      ORDER BY r.recipe_id DESC, ri.ingredient_id ASC, pantry.pantry_id ASC
     `);
-    return normalizeRows(rows);
+
+    const grouped = new Map<number, { recipe: HomeFeedRecipe; baseServings: number | null; ingredients: Map<number, PantryRecommendationIngredient> }>();
+    for (const row of rows) {
+      let group = grouped.get(Number(row.recipe_id));
+      if (!group) {
+        group = {
+          recipe: normalizeRows([row])[0],
+          baseServings: row.base_servings === null ? null : Number(row.base_servings),
+          ingredients: new Map(),
+        };
+        grouped.set(Number(row.recipe_id), group);
+      }
+      const ingredientId = Number(row.ingredient_id);
+      let ingredient = group.ingredients.get(ingredientId);
+      if (!ingredient) {
+        ingredient = {
+          ingredientId,
+          name: row.ingredient_name,
+          quantity: row.required_quantity === null ? null : Number(row.required_quantity),
+          unit: normalizePantryUnit(row.required_unit),
+          pantry: [],
+        };
+        group.ingredients.set(ingredientId, ingredient);
+      }
+      const pantryUnit = normalizePantryUnit(row.pantry_unit);
+      if (row.pantry_id !== null && row.pantry_name && pantryUnit && row.pantry_quantity !== null) {
+        ingredient.pantry.push({
+          pantryId: Number(row.pantry_id),
+          name: row.pantry_name,
+          quantity: Number(row.pantry_quantity),
+          unit: pantryUnit,
+          expiresAt: row.expires_at,
+        });
+      }
+    }
+
+    const recommendations = [...grouped.values()].map(({ recipe, baseServings, ingredients }) => {
+      const calculation = calculatePantryRecommendation([...ingredients.values()], servings, baseServings, new Date());
+      const missing = calculation.lines.filter((line) => line.missing_quantity === null || line.missing_quantity > 0);
+      return {
+        ...recipe,
+        pantry_match_count: calculation.lines.length - calculation.missing_count - calculation.unknown_count,
+        pantry_missing_count: calculation.missing_count,
+        pantry_unknown_count: calculation.unknown_count,
+        pantry_expiring_count: calculation.matched_expiring_count,
+        pantry_servings: servings,
+        pantry_missing_ingredients: missing.map((line) => ({
+          name: line.name,
+          quantity: line.missing_quantity,
+          unit: line.required_unit,
+        })),
+        recommendation_score: calculation.score,
+      };
+    });
+    return recommendations
+      .sort((a, b) => (a.pantry_missing_count ?? 0) - (b.pantry_missing_count ?? 0)
+        || (a.pantry_unknown_count ?? 0) - (b.pantry_unknown_count ?? 0)
+        || (b.pantry_expiring_count ?? 0) - (a.pantry_expiring_count ?? 0)
+        || b.overall_score - a.overall_score
+        || a.total_time_minutes - b.total_time_minutes
+        || b.recipe_id - a.recipe_id)
+      .slice(0, limit);
   }
 
   async listRecommended(userId: number, limit: number): Promise<HomeFeedRecipe[]> {

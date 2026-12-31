@@ -71,6 +71,10 @@ suite('PostgreSQL pantry recommendations', () => {
 			INSERT INTO recipe_ingredients (recipe_id, position, name, quantity, unit)
 			VALUES (${recipeId}, 1, ${ingredient}, ${quantity}, ${unit})
 		`);
+		await prisma.$executeRaw(Prisma.sql`
+			INSERT INTO recipe_nutrition (recipe_id, servings, source)
+			VALUES (${recipeId}, 2, 'provided_by_author')
+		`);
 		return { id: recipeId, name };
 	};
 
@@ -83,7 +87,7 @@ suite('PostgreSQL pantry recommendations', () => {
 		pantryIds.push(Number(rows[0].pantry_id));
 	};
 
-	it('requires sufficient stock, compatible units, an upcoming expiry, published visibility, and the caller-owned pantry', async () => {
+	it('scales ingredient needs by servings while enforcing expiry, published visibility, and caller-owned pantry', async () => {
 		const ownerId = await createUser('owner');
 		const otherUserId = await createUser('other');
 		const categories = await prisma.$queryRaw<{ category_id: number }[]>(Prisma.sql`
@@ -107,15 +111,24 @@ suite('PostgreSQL pantry recommendations', () => {
 		const otherUsersStock = await createRecipe(otherUserId, `${testTag} private stock`, `${testTag} tomato`, 1, 'PIECE');
 		const unpublished = await createRecipe(ownerId, `${testTag} unpublished`, `${testTag} rice`, 1, 'KILOGRAM', 'draft');
 
-		const ownerResults = await repository.listFromPantry(ownerId, 20);
+		const ownerResults = await repository.listFromPantry(ownerId, 20, 4);
 		const ownerRecipeIds = ownerResults.map((recipe) => recipe.recipe_id);
 		expect(ownerRecipeIds).toContain(enoughSameUnit.id);
 		expect(ownerRecipeIds).toContain(enoughConvertedUnit.id);
-		expect(ownerRecipeIds).not.toContain(insufficientStock.id);
+		expect(ownerRecipeIds).toContain(insufficientStock.id);
 		expect(ownerRecipeIds).not.toContain(expiredStock.id);
 		expect(ownerRecipeIds).not.toContain(otherUsersStock.id);
 		expect(ownerRecipeIds).not.toContain(unpublished.id);
-		expect(ownerResults.find((recipe) => recipe.recipe_id === enoughConvertedUnit.id)?.pantry_match_count).toBe(1);
+
+		const sameUnitResult = ownerResults.find((recipe) => recipe.recipe_id === enoughSameUnit.id);
+		expect(sameUnitResult?.pantry_match_count).toBe(1);
+		expect(sameUnitResult?.pantry_missing_count).toBe(0);
+		const convertedResult = ownerResults.find((recipe) => recipe.recipe_id === enoughConvertedUnit.id);
+		expect(convertedResult?.pantry_match_count).toBe(0);
+		expect(convertedResult?.pantry_missing_ingredients).toEqual([{ name: `${testTag} rice`, quantity: 1000, unit: 'GRAM' }]);
+		const milkResult = ownerResults.find((recipe) => recipe.recipe_id === insufficientStock.id);
+		expect(milkResult?.pantry_missing_ingredients).toEqual([{ name: `${testTag} milk`, quantity: 1.5, unit: 'LITER' }]);
+		expect(ownerResults.every((recipe) => recipe.pantry_servings === 4)).toBe(true);
 
 		const otherUserResults = await repository.listFromPantry(otherUserId, 20);
 		expect(otherUserResults.map((recipe) => recipe.recipe_id)).toContain(otherUsersStock.id);

@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { ArrowRight, CalendarDays, ChefHat, Clock3, Heart, Sparkles, Utensils, type LucideIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { HomeFeedSection, HomeFeedSectionKey, RecipeSummary } from "@/shared/api/contracts";
@@ -34,12 +34,27 @@ const getPantryRelevance = (recipe: RecipeSummary): string => {
 	return `Uses ${pantryMatchCount} ingredient${pantryMatchCount === 1 ? "" : "s"} from your pantry`;
 };
 
+const pantryUnitLabels: Record<string, string> = {
+	GRAM: "g", KILOGRAM: "kg", MILLILITER: "ml", LITER: "l",
+	TEASPOON: "tsp", TABLESPOON: "tbsp", CUP: "cup", PIECE: "pcs",
+};
+
+const getPantryAmountSummary = (recipe: RecipeSummary): string => {
+	const missing = Number(recipe.pantry_missing_count ?? 0);
+	const unknown = Number(recipe.pantry_unknown_count ?? 0);
+	if (missing === 0 && unknown === 0) return "You have enough for this amount.";
+	if (missing === 0) return `${unknown} ingredient amount${unknown === 1 ? " is" : "s are"} unavailable`;
+	return `${missing} ingredient${missing === 1 ? "" : "s"} still needed${unknown ? ` · ${unknown} amount${unknown === 1 ? "" : "s"} unavailable` : ""}`;
+};
+
 type HomeFeedSectionProps = {
 	section: HomeFeedSection;
 	wishlist: WishlistItem[];
 	onClickFavorite: (recipeId: number) => void | Promise<void>;
 	onNotInterested?: (recipeId: number) => void;
 	notInterestedPending?: boolean;
+	servings: number;
+	onServingsChange: (servings: number) => void;
 };
 
 const HomeFeedSection = ({
@@ -48,6 +63,8 @@ const HomeFeedSection = ({
 	onClickFavorite,
 	onNotInterested,
 	notInterestedPending,
+	servings,
+	onServingsChange,
 }: HomeFeedSectionProps): ReactElement => {
 	const Icon = sectionIcons[section.key] ?? Sparkles;
 
@@ -61,6 +78,14 @@ const HomeFeedSection = ({
 					<p className="text-xs font-extrabold uppercase tracking-[0.16em] text-primary">{section.key === "recommended" ? "Picked for you" : "Your kitchen"}</p>
 					<h2 id={`home-feed-${section.key}-title`} className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">{section.title}</h2>
 					<p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">{section.description}</p>
+					{section.key === "use_soon" ? (
+						<div className="mt-3 flex flex-wrap items-center gap-2">
+							<label htmlFor="use-soon-servings" className="text-sm font-bold text-foreground">Plan for</label>
+							<select id="use-soon-servings" aria-label="Use soon servings" value={servings} onChange={(event) => onServingsChange(Number(event.target.value))} className="min-h-10 rounded-lg border border-input bg-background px-3 text-sm font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+								{Array.from({ length: 12 }, (_, index) => index + 1).map((servings) => <option key={servings} value={servings}>{servings} {servings === 1 ? "serving" : "servings"}</option>)}
+							</select>
+						</div>
+					) : null}
 				</div>
 			</div>
 			<div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4 2xl:gap-5">
@@ -73,6 +98,13 @@ const HomeFeedSection = ({
 							onNotInterested={section.key === "recommended" && onNotInterested ? () => onNotInterested(recipe.recipe_id) : undefined}
 							notInterestedPending={section.key === "recommended" ? notInterestedPending : false}
 						/>
+						{section.key === "use_soon" ? (
+							<div aria-live="polite" className="-mt-px rounded-b-xl border-x border-b border-border bg-muted/40 px-4 pb-4 pt-3 sm:px-5">
+								<p className="text-sm font-bold text-foreground">{getPantryAmountSummary(recipe)}</p>
+								<p className="mt-1 text-xs text-muted-foreground">Scaled to {recipe.pantry_servings ?? 4} servings · {recipe.pantry_expiring_count ?? 0} matching ingredient{recipe.pantry_expiring_count === 1 ? "" : "s"} expiring within 3 days.</p>
+								{recipe.pantry_missing_ingredients?.length ? <ul className="mt-2 space-y-1 text-sm text-foreground">{recipe.pantry_missing_ingredients.slice(0, 3).map((ingredient) => <li key={ingredient.name}>{ingredient.name}: {ingredient.quantity === null || !ingredient.unit ? "amount unavailable" : `${ingredient.quantity} ${pantryUnitLabels[ingredient.unit] ?? ingredient.unit} needed`}</li>)}</ul> : null}
+							</div>
+						) : null}
 						{section.key === "recommended" ? (
 							<div className="-mt-px rounded-b-xl border-x border-b border-border bg-muted/40 px-4 pb-4 pt-3 sm:px-5">
 								<p className="text-xs font-black uppercase tracking-[0.12em] text-primary">Why this fits</p>
@@ -103,7 +135,11 @@ const PersonalizedHomeFeed = ({
 	wishlist,
 	onClickFavorite,
 }: PersonalizedHomeFeedProps): ReactElement => {
-	const { data, isLoading, isError, refetch } = useHomeFeedQuery(isAuthenticated);
+	const [servings, setServings] = useState(4);
+	const { data, isLoading, isError, refetch } = useHomeFeedQuery(isAuthenticated, servings);
+	const updateServings = (value: number) => {
+		if (Number.isInteger(value) && value >= 1 && value <= 12) setServings(value);
+	};
 	const dismissRecommendation = useDismissRecommendationMutation();
 	const sections = (data?.sections ?? [])
 		.filter((section) => section.recipes?.length > 0)
@@ -151,7 +187,7 @@ const PersonalizedHomeFeed = ({
 					</Link>
 				</div>
 			</div>
-			{sections.map((section) => <HomeFeedSection key={section.key} section={section} wishlist={wishlist} onClickFavorite={onClickFavorite} onNotInterested={isAuthenticated ? (recipeId) => { if (!dismissRecommendation.isPending) dismissRecommendation.mutate(recipeId); } : undefined} notInterestedPending={dismissRecommendation.isPending} />)}
+			{sections.map((section) => <HomeFeedSection key={section.key} section={section} wishlist={wishlist} onClickFavorite={onClickFavorite} onNotInterested={isAuthenticated ? (recipeId) => { if (!dismissRecommendation.isPending) dismissRecommendation.mutate(recipeId); } : undefined} notInterestedPending={dismissRecommendation.isPending} servings={servings} onServingsChange={updateServings} />)}
 		</section>
 	);
 };

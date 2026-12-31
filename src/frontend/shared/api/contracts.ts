@@ -19,6 +19,11 @@ type RecipeSummaryBase = {
 	dietary_tags?: string[];
 	nutrition?: RecipeNutrition | null;
 	pantry_match_count?: number;
+	pantry_missing_count?: number;
+	pantry_unknown_count?: number;
+	pantry_expiring_count?: number;
+	pantry_servings?: number;
+	pantry_missing_ingredients?: Array<{ name: string; quantity: number | null; unit: string | null }>;
 	recommendation_score?: number;
 	reasons?: string[];
 };
