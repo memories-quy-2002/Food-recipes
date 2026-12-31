@@ -101,7 +101,7 @@ export class HomeFeedService {
       kitchen,
       sections: [
         section('continue', 'Continue cooking', 'Resume the cooking session you left in progress.', [], { active_session: kitchen?.active_session ?? null }),
-        section('use_soon', 'Use soon', 'Recipes ranked by ingredients you already have marked as available.', useSoon),
+        section('use_soon', 'Use soon', 'Recipes that use pantry items expiring in the next 3 days, with enough stock in compatible units for the recipe amounts.', useSoon),
         section('recommended', 'Recommended for you', 'A small set of recipes shaped by the categories and meals you rated highly.', recommended),
         section('planned', 'On your plan next', 'Prepare the next meal you have planned.', planned, { next_meal: kitchen?.next_meal ?? null }),
         section('saved', 'Saved for later', 'Pick up one of the recipes you saved when you are ready to cook.', saved),

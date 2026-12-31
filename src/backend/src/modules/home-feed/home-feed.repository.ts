@@ -172,31 +172,33 @@ export class HomeFeedRepository implements HomeFeedRepositoryPort {
 
   async listFromPantry(userId: number, limit: number): Promise<HomeFeedRecipe[]> {
     const rows = await this.prisma.$queryRaw<HomeFeedRecipe[]>(Prisma.sql`
-      SELECT ${recipeProjection}, COUNT(DISTINCT pantry.pantry_id)::int AS pantry_match_count
+      SELECT ${recipeProjection}, COUNT(DISTINCT structured_ingredient.ingredient_id)::int AS pantry_match_count
       FROM recipes r
       JOIN meals m ON m.meal_id = r.meal_id
       JOIN categories c ON c.category_id = r.category_id
       LEFT JOIN rating rt ON rt.recipe_id = r.recipe_id
-      LEFT JOIN pantry_items pantry
+      JOIN recipe_ingredients structured_ingredient
+        ON structured_ingredient.recipe_id = r.recipe_id
+      JOIN pantry_items pantry
         ON pantry.user_id = ${userId}
         AND pantry.have = TRUE
-        AND (pantry.quantity IS NULL OR pantry.quantity > 0)
+        AND pantry.quantity > 0
+        AND structured_ingredient.quantity > 0
         AND pantry.expires_at BETWEEN CURRENT_DATE AND CURRENT_DATE + 3
-        AND (
-          EXISTS (
-            SELECT 1
-            FROM unnest(r.ingredients) AS legacy_ingredient
-            WHERE LOWER(legacy_ingredient) LIKE '%' || LOWER(pantry.name) || '%'
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM recipe_ingredients structured_ingredient
-            WHERE structured_ingredient.recipe_id = r.recipe_id
-              AND LOWER(structured_ingredient.name) LIKE '%' || LOWER(pantry.name) || '%'
-          )
-        )
+        AND LOWER(structured_ingredient.name) LIKE '%' || LOWER(pantry.name) || '%'
+        AND CASE
+          WHEN structured_ingredient.unit = pantry.unit THEN structured_ingredient.quantity <= pantry.quantity
+          WHEN structured_ingredient.unit = 'GRAM' AND pantry.unit = 'KILOGRAM'
+            THEN structured_ingredient.quantity <= pantry.quantity * 1000
+          WHEN structured_ingredient.unit = 'KILOGRAM' AND pantry.unit = 'GRAM'
+            THEN structured_ingredient.quantity * 1000 <= pantry.quantity
+          WHEN structured_ingredient.unit = 'MILLILITER' AND pantry.unit = 'LITER'
+            THEN structured_ingredient.quantity <= pantry.quantity * 1000
+          WHEN structured_ingredient.unit = 'LITER' AND pantry.unit = 'MILLILITER'
+            THEN structured_ingredient.quantity * 1000 <= pantry.quantity
+          ELSE FALSE
+        END
       WHERE r.status = 'published'
-        AND pantry.pantry_id IS NOT NULL
       GROUP BY ${recipeGroupBy}
       ORDER BY pantry_match_count DESC, overall_score DESC, total_time_minutes ASC, r.recipe_id DESC
       LIMIT ${limit}
