@@ -21,7 +21,13 @@ export const getHomeFeedRecipes = (
 	const recipes: RecipeSummary[] = [];
 	const seen = new Set<number>();
 
-	for (const section of data?.sections ?? []) {
+	const sections = data?.sections ?? [];
+	const orderedSections = [
+		...sections.filter((section) => section.key !== "use_soon"),
+		...sections.filter((section) => section.key === "use_soon"),
+	];
+
+	for (const section of orderedSections) {
 		for (const recipe of section.recipes ?? []) {
 			if (seen.has(recipe.recipe_id)) continue;
 			seen.add(recipe.recipe_id);
