@@ -87,6 +87,8 @@ describe('HomeFeedService', () => {
     ]);
     expect(result.sections[0]).toMatchObject({ context: { active_session: kitchen.active_session }, recipes: [] });
     expect(result.sections[1].recipes).toBe(useSoon);
+    expect(result.sections[1].description).toMatch(/expiring in the next 3 days/i);
+    expect(result.sections[1].description).toMatch(/compatible units/i);
     expect(result.sections[2].recipes).toEqual([
       { ...hydratedRecommendations[1], recommendation_score: 0.91, reasons: ['Matches meals you rated highly.'] },
       { ...hydratedRecommendations[0], recommendation_score: 0.72, reasons: ['Fits your cooking time.'] },
