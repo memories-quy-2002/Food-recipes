@@ -73,7 +73,7 @@ suite('PostgreSQL pantry recommendations', () => {
 		`);
 		await prisma.$executeRaw(Prisma.sql`
 			INSERT INTO recipe_nutrition (recipe_id, servings, source)
-			VALUES (${recipeId}, 2, 'fixture')
+			VALUES (${recipeId}, 2, 'provided_by_author')
 		`);
 		return { id: recipeId, name };
 	};
