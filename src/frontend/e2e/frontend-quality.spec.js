@@ -101,6 +101,8 @@ test("recipe discovery exposes a retryable error and recovers after the catalog 
 });
 
 test("food discovery stays keyboard reachable, within the viewport, and accessible on mobile", async ({ page }) => {
+	// Keep the full-page snapshot stable across year boundaries; Footer renders the current year.
+	await page.clock.setFixedTime(new Date("2026-11-15T07:00:00.000Z"));
 	await page.setViewportSize({ width: 390, height: 844 });
 	await stubCatalogApi(page);
 	await page.goto("/food");
