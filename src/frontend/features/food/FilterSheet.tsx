@@ -88,7 +88,7 @@ const FilterSheet = ({
 	};
 
 	if (!open) return null;
-	const hasActiveFilters = Boolean(queryState.q || queryState.categoryId || queryState.mealId || queryState.filter);
+	const hasActiveFilters = Boolean(queryState.q || queryState.categoryId || queryState.mealId || queryState.filter || queryState.pantryIngredient);
 	const updateFilter = (field: RecipeFilterField, value: string): void =>
 		onQueryStateChange(updateFilterChange(field, value));
 	const chipClass = (active: boolean): string => cn("min-h-11 rounded-full border px-3 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-accent");

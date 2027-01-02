@@ -45,4 +45,19 @@ describe("ActiveFilterChips", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
 		expect(onClearFilters).toHaveBeenCalledOnce();
 	});
+
+	it("shows and removes the pantry ingredient filter with an accessible label", () => {
+		const onQueryStateChange = vi.fn();
+		render(
+			<ActiveFilterChips
+				queryState={{ ...queryState, q: "", categoryId: "", mealId: "", pantryIngredient: "đậu gà" }}
+				onQueryStateChange={onQueryStateChange}
+				onClearFilters={vi.fn()}
+			/>,
+		);
+
+		expect(screen.getByText("Pantry ingredient: đậu gà")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Remove pantry ingredient filter" }));
+		expect(onQueryStateChange).toHaveBeenCalledWith({ pantryIngredient: "", page: 1 });
+	});
 });

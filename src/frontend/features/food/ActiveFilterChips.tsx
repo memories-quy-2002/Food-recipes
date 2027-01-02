@@ -5,7 +5,7 @@ import type { RecipeDiscoveryState } from "@/features/food/api/useRecipesQuery";
 import type { RecipeFilterOption } from "./filterOptions";
 import Button from "@/shared/ui/Button";
 
-type RecipeFilterField = "q" | "categoryId" | "mealId" | "filter";
+type RecipeFilterField = "q" | "categoryId" | "mealId" | "filter" | "pantryIngredient";
 type QueryStateChange = Partial<RecipeDiscoveryState>;
 
 const findLabel = (items: CatalogItem[], id: string, fallback: string): string =>
@@ -27,6 +27,8 @@ const clearFilterChange = (field: RecipeFilterField): QueryStateChange => {
 			return { mealId: "", page: 1 };
 		case "filter":
 			return { filter: "", page: 1 };
+		case "pantryIngredient":
+			return { pantryIngredient: "", page: 1 };
 	}
 };
 
@@ -53,6 +55,7 @@ const ActiveFilterChips = ({
 		queryState.categoryId ? { key: "categoryId", label: findLabel(categories, queryState.categoryId, "Category"), ariaLabel: "Remove category filter" } : null,
 		queryState.mealId ? { key: "mealId", label: findLabel(meals, queryState.mealId, "Meal"), ariaLabel: "Remove meal filter" } : null,
 		queryState.filter ? { key: "filter", label: filterLabel, ariaLabel: `Remove ${filterLabel} filter` } : null,
+		queryState.pantryIngredient ? { key: "pantryIngredient", label: `Pantry ingredient: ${queryState.pantryIngredient}`, ariaLabel: "Remove pantry ingredient filter" } : null,
 	];
 	const activeFilters = filters.filter((filter): filter is FilterChip => filter !== null);
 

@@ -34,6 +34,18 @@ export const getApiErrorMessage = (error: unknown, fallback: string): string | n
 	return isRecord(data) && typeof data.message === "string" ? data.message : error.message || fallback;
 };
 
+export const createClearedRecipeDiscoveryFilters = (): Partial<RecipeDiscoveryState> => ({
+	q: "",
+	categoryId: "",
+	mealId: "",
+	filter: "",
+	pantryIngredient: "",
+	page: 1,
+});
+
+export const countActiveRecipeFilters = (state: RecipeDiscoveryState): number =>
+	[state.q, state.categoryId, state.mealId, state.filter, state.pantryIngredient].filter(Boolean).length;
+
 const Food = (): ReactElement => {
 	const [categories, setCategories] = useState<CatalogItem[]>([]);
 	const [meals, setMeals] = useState<CatalogItem[]>([]);
@@ -45,7 +57,7 @@ const Food = (): ReactElement => {
 	const pantryIngredient = new URLSearchParams(location.search).get("pantryIngredient")?.trim() || "";
 	const recipesQuery = useRecipesQuery(queryState);
 	const [isFilterSheetOpen, setIsFilterSheetOpen] = useState<boolean>(false);
-	const activeFilterCount = [queryState.q, queryState.categoryId, queryState.mealId, queryState.filter].filter(Boolean).length;
+	const activeFilterCount = countActiveRecipeFilters(queryState);
 
 	const updateQueryState = (changes: Partial<RecipeDiscoveryState>): void => {
 		const nextState = { ...queryState, ...changes };
@@ -106,18 +118,18 @@ const Food = (): ReactElement => {
 
 				{!filtersReady ? <PageState type={filtersError ? "error" : undefined} title={filtersError ? "Recipe filters could not load" : "Loading recipe filters"} message={filtersError || "Fetching categories and meal filters."} /> : (
 					<div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[304px_minmax(0,1fr)]">
-						<div className="hidden lg:block"><FoodMenuBar categoryId={queryState.categoryId} mealId={queryState.mealId} searchTerm={queryState.q} categories={categories} meals={meals} onCategoryClick={(categoryId) => updateQueryState({ categoryId: String(categoryId), page: 1 })} onMealClick={(mealId) => updateQueryState({ mealId: String(mealId), page: 1 })} onMenuAllClick={(name) => updateQueryState(name === "categoryId" ? { categoryId: "", page: 1 } : { mealId: "", page: 1 })} onChangeSearchTerm={(event: ChangeEvent<HTMLInputElement>) => updateQueryState({ q: event.target.value, page: 1 })} onClearFilters={() => updateQueryState({ q: "", categoryId: "", mealId: "", filter: "", page: 1 })} /></div>
+						<div className="hidden lg:block"><FoodMenuBar categoryId={queryState.categoryId} mealId={queryState.mealId} searchTerm={queryState.q} categories={categories} meals={meals} onCategoryClick={(categoryId) => updateQueryState({ categoryId: String(categoryId), page: 1 })} onMealClick={(mealId) => updateQueryState({ mealId: String(mealId), page: 1 })} onMenuAllClick={(name) => updateQueryState(name === "categoryId" ? { categoryId: "", page: 1 } : { mealId: "", page: 1 })} onChangeSearchTerm={(event: ChangeEvent<HTMLInputElement>) => updateQueryState({ q: event.target.value, page: 1 })} onClearFilters={() => updateQueryState(createClearedRecipeDiscoveryFilters())} /></div>
 						<section className="min-w-0">
 							<form role="search" className="mb-4 grid gap-2 lg:hidden" onSubmit={(event) => event.preventDefault()}><label htmlFor="food-mobile-search" className="sr-only">Search recipes</label><Input id="food-mobile-search" type="search" value={queryState.q} placeholder="Name or keyword…" onChange={(event) => updateQueryState({ q: event.target.value, page: 1 })} /></form>
 							<div className="mb-4 flex items-center justify-end gap-3 lg:hidden"><Button variant="outline" size="icon" className="relative size-11" onClick={() => setIsFilterSheetOpen(true)} aria-label={`Filters${activeFilterCount ? ` (${activeFilterCount})` : ""}`} title="Filter recipes" aria-haspopup="dialog" aria-expanded={isFilterSheetOpen}><SlidersHorizontal className="size-4" aria-hidden="true" />{activeFilterCount ? <span className="absolute -right-1 -top-1 grid size-5 place-items-center rounded-full bg-primary text-[0.65rem] font-black text-primary-foreground" aria-hidden="true">{activeFilterCount}</span> : null}</Button></div>
 							<div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Recipe quick filters">{RECIPE_FILTER_OPTIONS.map(({ value, label }) => <button key={value} type="button" className={`min-h-11 min-w-11 rounded-full border px-4 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${queryState.filter === value ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-secondary"}`} aria-pressed={queryState.filter === value} onClick={() => updateQueryState({ filter: queryState.filter === value ? "" : value, page: 1 })}>{label}</button>)}</div>
-							<ActiveFilterChips queryState={queryState} categories={categories} meals={meals} filterOptions={RECIPE_FILTER_OPTIONS} onQueryStateChange={updateQueryState} onClearFilters={() => updateQueryState({ q: "", categoryId: "", mealId: "", filter: "", page: 1 })} />
+							<ActiveFilterChips queryState={queryState} categories={categories} meals={meals} filterOptions={RECIPE_FILTER_OPTIONS} onQueryStateChange={updateQueryState} onClearFilters={() => updateQueryState(createClearedRecipeDiscoveryFilters())} />
 							<Suspense fallback={<PageState title="Loading recipes" message="Preparing the recipe list." />}><FoodContent recipes={recipesQuery.data?.recipes ?? []} pagination={recipesQuery.data?.pagination} queryState={queryState} onQueryStateChange={updateQueryState} isLoading={recipesQuery.isPending} isFetching={recipesQuery.isFetching} error={getApiErrorMessage(recipesQuery.error, "Unable to load recipes.")} onRetry={() => { void recipesQuery.refetch(); }} /></Suspense>
 						</section>
 					</div>
 				)}
 			</div>
-			<FilterSheet open={isFilterSheetOpen} queryState={queryState} categories={categories} meals={meals} filterOptions={RECIPE_FILTER_OPTIONS} onQueryStateChange={updateQueryState} onClearFilters={() => updateQueryState({ q: "", categoryId: "", mealId: "", filter: "", page: 1 })} onClose={() => setIsFilterSheetOpen(false)} />
+			<FilterSheet open={isFilterSheetOpen} queryState={queryState} categories={categories} meals={meals} filterOptions={RECIPE_FILTER_OPTIONS} onQueryStateChange={updateQueryState} onClearFilters={() => updateQueryState(createClearedRecipeDiscoveryFilters())} onClose={() => setIsFilterSheetOpen(false)} />
 		</main>
 	);
 };
