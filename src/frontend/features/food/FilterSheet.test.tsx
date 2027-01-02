@@ -48,4 +48,10 @@ describe("FilterSheet", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
 		expect(onClearFilters).toHaveBeenCalledOnce();
 	});
+
+	it("enables Clear all for a pantry ingredient constraint", () => {
+		renderSheet({ queryState: { ...queryState, pantryIngredient: "chickpeas" } });
+
+		expect((screen.getByRole("button", { name: "Clear all" }) as HTMLButtonElement).disabled).toBe(false);
+	});
 });
