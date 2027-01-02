@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import "@testing-library/react/dont-cleanup-after-each";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PlanningPage from "./PlanningPage";
 
 const mockPlanningQuery = vi.hoisted(() => ({
@@ -39,6 +40,11 @@ const renderPage = () => {
 };
 
 describe("PlanningPage", () => {
+	afterEach(async () => {
+		await act(async () => {
+			cleanup();
+		});
+	});
 	beforeEach(() => {
 		mockPlanningQuery.data = null;
 		mockPlanningQuery.isPending = false;
